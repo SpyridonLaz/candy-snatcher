@@ -60,6 +60,7 @@ jobs:
           name: setup
           path: |
             dist/*-setup.exe
+            dist/*-win-x64.zip
             dist/SHA256SUMS.txt
 
       - name: Publish
@@ -71,4 +72,4 @@ jobs:
         run: |
           $flags = @('--title', $env:TAG, '--verify-tag', '--notes-file', 'CHANGES.md')
           if ($env:TAG -match '-') { $flags += '--prerelease' }
-          gh release create $env:TAG (Get-Item dist/*-setup.exe) dist/SHA256SUMS.txt @flags
+          gh release create $env:TAG (Get-Item dist/*-setup.exe) (Get-Item dist/*-win-x64.zip) dist/SHA256SUMS.txt @flags

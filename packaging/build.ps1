@@ -1,6 +1,7 @@
-# Builds dist/candy-snatcher/ and, with -Setup, dist/candy-snatcher-<version>-win-x64-setup.exe + SHA256SUMS.txt.
+# Builds dist/candy-snatcher/. -Pack also packs it as dist/candy-snatcher-<version>-win-x64.zip.
+# -Setup makes the zip and dist/candy-snatcher-<version>-win-x64-setup.exe. Both write SHA256SUMS.txt.
 # Needs uv. -Setup also needs Inno Setup 6. -OnlyFfmpeg only fetches packaging/ffmpeg/ffmpeg.exe.
-param([switch]$Setup, [switch]$OnlyFfmpeg)
+param([switch]$Setup, [switch]$Pack, [switch]$OnlyFfmpeg)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Set-Location $root
@@ -51,12 +52,27 @@ if ($LASTEXITCODE) { throw 'uv sync failed.' }
 if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
 if (-not (Test-Path 'dist/candy-snatcher/_internal/PySide6/plugins/multimedia/ffmpegmediaplugin.dll')) { throw 'The video plugins are missing: the player would not play.' }
 
+$packages = @()
+
+if ($Pack -or $Setup) {
+  # Forge Launcher up to 0.12.0 only offers a release that has a zip, although it then runs the setup.
+  $name = "candy-snatcher-$version-win-x64.zip"
+  if (Test-Path "dist/$name") { Remove-Item "dist/$name" }
+  # Windows' own tar: Compress-Archive in PowerShell 5.1 writes paths the launcher refuses.
+  & "$env:SystemRoot/System32/tar.exe" -a -c -f "dist/$name" -C dist/candy-snatcher candy-snatcher.exe _internal
+  if ($LASTEXITCODE) { throw 'Making the zip failed.' }
+  $packages += $name
+}
+
 if ($Setup) {
   $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
   if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
   & $iscc "/DAppVersion=$version" "/DAppNumVersion=$(($version -split '-')[0])" packaging/setup.iss
   if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
-  $name = "candy-snatcher-$version-win-x64-setup.exe"
-  $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLower()
-  [IO.File]::WriteAllText("$root/dist/SHA256SUMS.txt", "$hash  $name`n")
+  $packages += "candy-snatcher-$version-win-x64-setup.exe"
+}
+
+if ($packages) {
+  $lines = $packages | ForEach-Object { "$((Get-FileHash "dist/$_" -Algorithm SHA256).Hash.ToLower())  $_`n" }
+  [IO.File]::WriteAllText("$root/dist/SHA256SUMS.txt", -join $lines)
 }
