@@ -15,7 +15,7 @@ $manifest = (Get-Content extension/manifest.json -Raw | ConvertFrom-Json).versio
 Write-Host "Candy Snatcher $version, extension $manifest"
 
 $ffmpeg = 'packaging/ffmpeg'
-if (-not (Test-Path "$ffmpeg/ffmpeg.exe")) {
+if (-not (Test-Path "$ffmpeg/ffprobe.exe")) {
   New-Item -ItemType Directory -Force $ffmpeg | Out-Null
   $zip = "$ffmpeg/ffmpeg.zip"
   $ProgressPreference = 'SilentlyContinue'
@@ -25,7 +25,8 @@ if (-not (Test-Path "$ffmpeg/ffmpeg.exe")) {
   $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
   try {
     foreach ($entry in $archive.Entries) {
-      if ($entry.FullName -like '*/bin/ffmpeg.exe') { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$root/$ffmpeg/ffmpeg.exe", $true) }
+      # ffprobe is for the tests; only ffmpeg.exe ships.
+      if ($entry.FullName -match '/bin/(ffmpeg|ffprobe)\.exe$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$root/$ffmpeg/$($entry.Name)", $true) }
     }
   } finally { $archive.Dispose() }
   Remove-Item $zip
