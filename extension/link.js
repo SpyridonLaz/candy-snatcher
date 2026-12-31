@@ -29,7 +29,7 @@ const ORDERS = {
     const importTab = await activeImport();
     if (importTab) await chrome.tabs.sendMessage(importTab, { type: "stop-import" });
   },
-  login: ({ site }) => lend(site),
+  login: ({ site }) => lend(siteOf(`https://${site}/`)), // the hub may name a subdomain
   /** The hub holds a newer copy of this extension. Once per version, or a copy from elsewhere would restart forever. */
   update: async ({ version }) => {
     const { updatedTo } = await remembered("updatedTo");

@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.cookiejar
 import logging
 import re
+import shutil
 import socket
 import subprocess
 from dataclasses import dataclass
@@ -108,6 +109,29 @@ def _lend(ydl, cookies: list[dict]) -> None:
         ))
 
 
+def _no_live(info: dict, *, incomplete: bool = False) -> None:
+    """A live stream has no end, so it would hold up the queue and fill the drive."""
+    if info.get("is_live") or info.get("live_status") == "is_live":
+        raise GiveUp("Live streams can't be saved yet.")
+
+
+def _watched(popen: type, folder: Path, keep_going: Callable[[], None]) -> type:
+    """yt-dlp's Popen, but waiting for ffmpeg ends when the hub quits or the drive fills up. yt-dlp then ends ffmpeg."""
+
+    class Watched(popen):
+        def wait(self, timeout: float | None = None) -> int:
+            while timeout is None:
+                try:
+                    return super().wait(0.5)
+                except subprocess.TimeoutExpired:
+                    keep_going()  # raises Stopped when the hub quits
+                    if shutil.disk_usage(folder).free < config.MIN_FREE_BYTES / 2:
+                        raise DownloadProblem("The drive is full.") from None
+            return super().wait(timeout)
+
+    return Watched
+
+
 def measure(path: Path) -> float | None:
     """The length of a video file in seconds."""
     ffmpeg = config.find_ffmpeg()
@@ -130,6 +154,7 @@ def download(
 ) -> Result:
     """Download url into folder. on_progress gets a percentage or None and may raise Stopped."""
     import yt_dlp
+    from yt_dlp.downloader import external
 
     def hook(status: dict) -> None:
         total = status.get("total_bytes") or status.get("total_bytes_estimate")
@@ -157,7 +182,10 @@ def download(
         "quiet": True,
         "logger": _Quiet(),
         "progress_hooks": [hook],
+        "match_filter": _no_live,
     }
+    popen = external.Popen  # for streams that ffmpeg fetches; only one download runs at a time
+    external.Popen = _watched(popen, folder, lambda: on_progress(None))
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             _lend(ydl, cookies or [])
@@ -166,6 +194,8 @@ def download(
         raise
     except yt_dlp.utils.YoutubeDLError as error:
         raise explain(str(error), site) from error
+    finally:
+        external.Popen = popen
 
     if info and info.get("entries"):
         info = next((entry for entry in info["entries"] if entry), None)

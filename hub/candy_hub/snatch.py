@@ -20,7 +20,7 @@ LOGIN_LIFETIME = 24 * 3600
 
 def outside_host(address: object) -> str:
     """The host of a normal web address, or "" when it is broken or points into this PC or the home network."""
-    if not isinstance(address, str) or len(address) > 8000 or re.search(r"[\s\x00-\x1f]", address):
+    if not isinstance(address, str) or len(address) > 8000 or re.search(r"[\s\x00-\x1f\\]", address):
         return ""
     try:
         parts = urlsplit(address)
@@ -94,6 +94,18 @@ def read(data: dict) -> tuple[str, str, dict]:
         "how": data["how"], "url": url, "site": site_name(host), "referer": header(data.get("referer")) if outside_host(data.get("referer")) else page if header(page) else "",
         "agent": header(data.get("agent")), "seconds": min(seconds, 1e6),
     }
+
+
+def same_video(title: str, wanted: dict, old_title: str, old: dict) -> bool:
+    """Whether two finds with the same id are one video: some pages tell their videos apart only after the "?"."""
+    if wanted["how"] == "page":
+        return True  # the page address is the whole address
+    length, old_length = wanted["seconds"], old.get("seconds", 0)
+    if length and old_length and abs(length - old_length) > max(3, old_length * 0.02):
+        return False
+    # Pages put a count of new messages before the title: "(3) Title".
+    title, old_title = (re.sub(r"^\(\d+\+?\)\s*", "", one) for one in (title, old_title))
+    return not title or not old_title or title == old_title
 
 
 @functools.lru_cache(maxsize=256)

@@ -93,6 +93,14 @@ test("find takes the protection of a quality over to its master list", async () 
   assert.equal((await find(bg)).data.items[0].locked, true);
 });
 
+test("find marks a main list live when its quality is", async () => {
+  const bg = loadBackground({ activeTab: tab, frames: HIDDEN, web: { ...WEB,
+    [`${CDN}/low.m3u8`]: "#EXTM3U\n#EXTINF:600,\na.ts\n" } });
+  await load(bg, response(`${CDN}/master.m3u8`));
+  const [item] = (await find(bg)).data.items;
+  assert.deepEqual([item.url, item.seconds], [`${CDN}/master.m3u8`, -1]);
+});
+
 test("find still offers a stream it cannot read", async () => {
   const bg = loadBackground({ activeTab: tab, frames: HIDDEN });
   await load(bg, response(`${CDN}/film.m3u8`));
@@ -261,3 +269,10 @@ test("the context menu says why a snatch failed", async () => {
   assert.equal(said.length, 1);
   assert.doesNotMatch(said[0], /^Snatched/);
 });
+
+for (const [host, site] of [["www.vk.ru", "vk.ru"], ["www.zdf.de", "zdf.de"], ["www.bbc.co.uk", "bbc.co.uk"],
+  ["www.co.uk", "www.co.uk"], ["m.co.uk", "m.co.uk"], ["www.com.au", "www.com.au"], ["www.example.com", "example.com"]]) {
+  test(`siteOf of ${host} is ${site}`, () => {
+    assert.equal(vm.runInContext(`siteOf("https://${host}/x")`, loadBackground().context), site);
+  });
+}

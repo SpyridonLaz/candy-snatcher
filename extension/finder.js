@@ -32,7 +32,12 @@
     const main = videos.length === 1 ? videos[0] : null; // several: a list of videos, not this page's own
     const address = document.querySelector('link[rel="canonical"]')?.href;
     let same = "";
-    try { if (address && new URL(address).host === location.host) same = address; } catch { /* broken address */ }
+    try {
+      // Sites that change video without loading a new page can leave the previous video's address here.
+      const url = new URL(address);
+      const here = new URL(location.href).searchParams;
+      if (url.host === location.host && url.pathname === location.pathname && [...url.searchParams].every(([name, value]) => (here.get(name) ?? value) === value)) same = address;
+    } catch { /* none, or a broken address */ }
     // A canonical address without the page's own query can lose the video, so keep the real one then.
     return {
       title: text(main?.name || meta("og:title") || document.title),

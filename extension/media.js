@@ -105,6 +105,8 @@ async function outline(tabId, item) {
 /** example.com for www.example.com; keeps three parts for names like example.co.uk. */
 function siteOf(address) {
   const parts = new URL(address).hostname.split(".");
+  // www.zdf.de is zdf.de, but never shorten to an ending that many sites share.
+  if (parts.length === 3 && parts[0] === "www" && !/^(ac|co|com|edu|gob|gov|ltd|me|net|or|org|plc)$/.test(parts[1])) parts.shift();
   const short = parts.length > 2 && parts.at(-1).length === 2 && parts.at(-2).length <= 3;
   return parts.slice(short ? -3 : -2).join(".");
 }

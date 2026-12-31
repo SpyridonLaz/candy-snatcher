@@ -253,3 +253,42 @@ test("readDash reads length, live and copy protection", () => {
   assert.equal(readDash('<MPD><ContentProtection schemeIdUri="x"/></MPD>').locked, true);
   assert.equal(readDash("<MPD></MPD>").locked, false);
 });
+
+test("readHls takes the address after blank and comment lines, once for each quality", () => {
+  const found = HLS("#EXT-X-STREAM-INF:BANDWIDTH=1", "", "# note", "low.m3u8", "stray.m3u8",
+    "#EXT-X-STREAM-INF:BANDWIDTH=2", "#EXT-X-STREAM-INF:BANDWIDTH=3", "high.m3u8", "#EXT-X-STREAM-INF:BANDWIDTH=4");
+  assert.deepEqual([found.master, found.children],
+    [true, ["https://cdn.example.net/v/low.m3u8", "https://cdn.example.net/v/high.m3u8"]]);
+});
+
+test("readHls reads 80000 quality tags without an address in linear time", () => {
+  const text = `#EXTM3U\n${"#EXT-X-STREAM-INF:BANDWIDTH=1\n".repeat(80000)}`;
+  const start = Date.now();
+  assert.deepEqual(readHls(text, PAGE).children, []);
+  assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+});
+
+const PLAYER = [frame([video({ source: "blob:x", seconds: 600 })])];
+const taken = (seen, lists, frames = PLAYER) => rank({ frames, seen, lists }).find((item) => item.index === 0).url;
+
+for (const master of [true, false]) {
+  test(`a ${master ? "main " : ""}list whose length contradicts the player is never its stream`, () => {
+    const wrong = `${CDN}/other.m3u8`, unknown = `${CDN}/film.m3u8`;
+    const lists = { [wrong]: list({ master, seconds: 15 }), [unknown]: list({ master: true, seconds: 0 }) };
+    assert.equal(taken([stream(wrong)], lists), "");
+    assert.equal(taken([stream(wrong), stream(unknown)], lists), unknown);
+  });
+}
+
+test("a main list of unknown length is preferred, and any length will do for a player without one", () => {
+  const first = `${CDN}/a.m3u8`, main = `${CDN}/b.m3u8`;
+  assert.equal(taken([stream(first), stream(main)], { [main]: list({ master: true, seconds: 0 }) }), main);
+  assert.equal(taken([stream(main)], { [main]: list({ master: true, seconds: 15 }) },
+    [frame([video({ source: "blob:x", seconds: 0 })])]), main);
+});
+
+for (const [kind, url] of [["hls", "https://x.doubleclick.net/a.m3u8"], ["file", "https://x.doubleclick.net/a.mp4"]]) {
+  test(`a ${kind} from an ad server is never a player's ${kind === "file" ? "file" : "stream"}`, () => {
+    assert.equal(taken([stream(url, { kind, bytes: 9e6 })], { [url]: list() }), "");
+  });
+}

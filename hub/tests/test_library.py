@@ -253,3 +253,19 @@ def test_filing_maps_each_item_to_its_collection_ids(library):
 ])
 def test_plain_drops_accents_and_capitals(given, expected):
     assert plain(given) == expected
+
+
+def test_snatch_numbers_each_further_video_with_the_same_id(library):
+    def put(title):
+        return library.snatch("web", "web-a", "u", title, "{}", same=lambda old_title, old: old_title == title)
+
+    assert [put("one"), put("two"), put("three")] == ["added"] * 3
+    assert [put("two"), put("three")] == ["again"] * 2
+    assert sorted((item["site_id"], item["title"]) for item in library.items("queued")) == [
+        ("web-a", "one"), ("web-a-2", "two"), ("web-a-3", "three")]
+
+
+def test_snatch_without_a_comparison_takes_the_id_as_the_video(library):
+    library.snatch("web", "web-a", "u", "one", "{}")
+    assert library.snatch("web", "web-a", "u", "two", "{}") == "again"
+    assert len(library.items("queued")) == 1

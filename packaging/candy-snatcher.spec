@@ -10,13 +10,15 @@ datas += [(str(path), "extension") for pattern in ("*.js", "*.html", "*.css", "m
 datas += [(str(path), "extension/icons") for path in (extension / "icons").glob("*.png")]
 datas += [(str(root / "THIRD-PARTY.md"), ".")]
 
+# mutagen: GPL, and only used by yt-dlp for cover pictures, which we don't write.
 a = Analysis(
     [str(root / "packaging" / "start.py")],
     pathex=[str(root / "hub")],
     binaries=[(str(root / "packaging" / "ffmpeg" / "ffmpeg.exe"), ".")],
     datas=datas,
-    hiddenimports=["uvicorn.lifespan.on", "uvicorn.loops.auto", "uvicorn.protocols.http.auto", "uvicorn.protocols.websockets.auto"],
-    excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtPdf"],
+    # QtMultimedia: only the QML files use it, so its video plugins would be left out.
+    hiddenimports=["PySide6.QtMultimedia", "uvicorn.lifespan.on", "uvicorn.loops.auto", "uvicorn.protocols.http.auto", "uvicorn.protocols.websockets.auto"],
+    excludes=["mutagen", "tkinter", "PySide6.QtWebEngineCore", "PySide6.QtPdf"],
 )
 # Qt parts the window never uses.
 unused = ("Qt63D", "Qt6Charts", "Qt6DataVis", "Qt6Graphs", "Qt6Quick3D", "Qt6WebEngine", "Qt6Pdf", "Qt6VirtualKeyboard", "Qt6Location",

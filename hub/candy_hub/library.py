@@ -9,6 +9,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
+from typing import Callable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -137,10 +138,18 @@ class Library:
             > 0
         )
 
-    def snatch(self, site: str, site_id: str, source_url: str, title: str, request: str) -> str:
-        """Add a video from a page: "added"; "again" when an earlier try did not work; "known" when we have it."""
+    def snatch(self, site: str, site_id: str, source_url: str, title: str, request: str, same: Callable[[str, str], bool] | None = None) -> str:
+        """Add a video from a page: "added"; "again" when an earlier try did not work; "known" when we have it.
+
+        same(title, request) tells whether an item with this id is the same video. If not, the new one gets "<id>-2" and so on.
+        """
         with self._lock, self._db:
-            row = self._db.execute("SELECT id, status FROM items WHERE site=? AND site_id=?", (site, site_id)).fetchone()
+            base, number = site_id, 1
+            while row := self._db.execute("SELECT id, status, title, request FROM items WHERE site=? AND site_id=?", (site, site_id)).fetchone():
+                if same is None or same(row["title"], row["request"]):
+                    break
+                number += 1
+                site_id = f"{base}-{number}"
             if row is None:
                 self._db.execute(
                     "INSERT INTO items (site, site_id, status, source_url, title, added_at, request) VALUES (?, ?, 'queued', ?, ?, ?, ?)",

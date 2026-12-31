@@ -1,3 +1,8 @@
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -277,3 +282,199 @@ def test_answers_counts_only_a_gone_video_as_an_answer_among_errors(ydl, message
 
     ydl.behaviour = behaviour
     assert check_public() is answered
+
+
+@pytest.mark.parametrize("info", [{"is_live": True}, {"live_status": "is_live"}])
+def test_a_live_stream_is_refused(info):
+    with pytest.raises(GiveUp, match="Live streams can't be saved yet."):
+        downloader._no_live(info)
+
+
+@pytest.mark.parametrize("info", [{}, {"is_live": False}, {"is_live": None}, {"live_status": "was_live"},
+                                  {"live_status": "not_live"}, {"was_live": True, "live_status": "was_live"}])
+def test_a_video_that_is_not_live_now_is_allowed(info):
+    assert downloader._no_live(info, incomplete=False) is None
+
+
+@pytest.mark.parametrize("error", [None, yt_dlp.utils.DownloadError("boom"), Stopped(), KeyError("x")])
+def test_download_restores_the_popen_of_yt_dlp(tmp_path, ydl, error):
+    from yt_dlp.downloader import external
+
+    real, during = external.Popen, []
+
+    def behaviour(options):
+        during.append(external.Popen)
+        if error:
+            raise error
+        return produces(tmp_path)(options)
+
+    ydl.behaviour = behaviour
+    if error:
+        with pytest.raises(Exception):
+            run(tmp_path)
+    else:
+        run(tmp_path)
+    assert during[0] is not real and issubclass(during[0], real)
+    assert external.Popen is real
+    assert ydl.options["match_filter"] is downloader._no_live
+
+
+SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+@pytest.fixture
+def child():
+    """A real process that would run for a minute, waited for the way yt-dlp waits for ffmpeg."""
+    started = []
+
+    def start(folder, keep_going):
+        started.append(downloader._watched(subprocess.Popen, folder, keep_going)(SLEEP))
+        return started[-1]
+
+    yield start
+    for process in started:
+        process.kill()
+        process.wait(10)
+
+
+def test_watched_wait_returns_the_exit_code_of_a_process_that_ends(tmp_path, free_space):
+    process = downloader._watched(subprocess.Popen, tmp_path, lambda: None)([sys.executable, "-c", "raise SystemExit(3)"])
+    assert process.wait() == 3
+
+
+def test_watched_wait_keeps_going_with_half_the_reserve_free(tmp_path, free_space, child):
+    free_space["free"] = config.MIN_FREE_BYTES // 2
+    asked = []
+
+    def keep_going():
+        asked.append(True)
+        if len(asked) == 2:
+            process.kill()
+
+    process = child(tmp_path, keep_going)
+    assert process.wait() is not None and len(asked) >= 2
+
+
+def test_watched_wait_with_a_timeout_is_left_as_it_is(tmp_path, child):
+    process = child(tmp_path, lambda: pytest.fail("asked during a timed wait"))
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(0.01)
+
+
+class Site:
+    """A tiny site on this PC: one playlist, and a part that never finishes arriving."""
+
+    def __init__(self, live):
+        self.asked, self.wanted, self.over = [], threading.Event(), threading.Event()
+        playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\npart.ts\n" + ("" if live else "#EXT-X-ENDLIST\n")
+        site = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                site.asked.append(self.path)
+                part = self.path.endswith(".ts")
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp2t" if part else "application/vnd.apple.mpegurl")
+                self.send_header("Content-Length", "1000000" if part else str(len(playlist)))
+                self.end_headers()
+                if part:
+                    site.wanted.set()
+                    site.over.wait(30)
+                else:
+                    self.wfile.write(playlist.encode())
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}/film.m3u8"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.over.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def site():
+    sites = []
+
+    def start(live=False):
+        sites.append(Site(live))
+        return sites[-1]
+
+    yield start
+    for one in sites:
+        one.close()
+
+
+def test_download_refuses_a_live_playlist_and_writes_nothing(tmp_path, site, monkeypatch):
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", REAL_YDL)
+    live = site(live=True)
+    folder = tmp_path / "work"
+    folder.mkdir()
+    with pytest.raises(GiveUp, match="Live streams can't be saved yet."):
+        downloader.download(live.url, folder, None, lambda percent: None)
+    assert list(folder.iterdir()) == []
+    assert "/part.ts" not in live.asked
+
+
+@pytest.fixture
+def stuck_ffmpeg(tmp_path, site, monkeypatch):
+    """A real ffmpeg download that never ends. Returns (run, the ffmpeg processes, when it was first interrupted)."""
+    from yt_dlp.downloader import external
+
+    if config.find_ffmpeg() is None:
+        pytest.skip("needs ffmpeg")
+
+    class ThroughFfmpeg(REAL_YDL):
+        def __init__(self, options):
+            super().__init__({**options, "hls_prefer_native": False})
+
+    started = []
+
+    class Recorded(external.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", ThroughFfmpeg)
+    monkeypatch.setattr(external, "Popen", Recorded)
+    stuck = site()
+
+    def fetch(on_progress):
+        return downloader.download(stuck.url, tmp_path, None, on_progress)
+
+    yield fetch, started, stuck
+    for process in started:
+        if process.poll() is None:
+            subprocess.Popen.kill(process)
+
+
+def test_stopping_ends_the_wait_for_ffmpeg_and_ffmpeg_itself(stuck_ffmpeg):
+    fetch, started, stuck = stuck_ffmpeg
+    stopped_at = []
+
+    def quit_once_ffmpeg_is_busy(percent):
+        if stuck.wanted.is_set():
+            stopped_at.append(time.monotonic())
+            raise Stopped
+
+    with pytest.raises(Stopped):
+        fetch(quit_once_ffmpeg_is_busy)
+    assert time.monotonic() - stopped_at[0] < 10
+    assert len(started) == 1 and started[0].poll() is not None
+
+
+def test_a_full_drive_ends_ffmpeg(stuck_ffmpeg, free_space):
+    fetch, started, stuck = stuck_ffmpeg
+
+    def fill_once_ffmpeg_is_busy(percent):
+        if stuck.wanted.is_set():
+            free_space["free"] = config.MIN_FREE_BYTES // 2 - 1
+
+    with pytest.raises(DownloadProblem, match="The drive is full."):
+        fetch(fill_once_ffmpeg_is_busy)
+    assert len(started) == 1 and started[0].poll() is not None

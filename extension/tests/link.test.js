@@ -135,3 +135,17 @@ test("an update never interrupts an import, and happens afterwards", async () =>
   await bg.settle();
   assert.equal(bg.calls.reloads, 1);
 });
+
+test("a login order that names a subdomain lends the login of its site, if turned on", async () => {
+  const cookies = [{ name: "sid", value: "s", domain: ".example.com", path: "/", secure: true }];
+  const on = await connected({ local: { token: "tok", logins: ["example.com"] }, cookies });
+  on.line.receive({ do: "login", site: "video.example.com" });
+  await on.bg.settle();
+  assert.deepEqual(on.bg.calls.requests.map((r) => [r.route, r.body.site]), [["/ext/login", "example.com"]]);
+  assert.deepEqual(on.bg.calls.cookieAsks, [{ domain: "example.com" }]);
+
+  const off = await connected({ local: { token: "tok", logins: ["example.org"] }, cookies });
+  off.line.receive({ do: "login", site: "video.example.com" });
+  await off.bg.settle();
+  assert.deepEqual([off.bg.calls.requests, off.bg.calls.cookieAsks], [[], []]);
+});

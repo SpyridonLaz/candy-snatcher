@@ -49,6 +49,7 @@ uv sync --project hub --locked --no-dev --group package
 if ($LASTEXITCODE) { throw 'uv sync failed.' }
 & "$env:UV_PROJECT_ENVIRONMENT/Scripts/pyinstaller.exe" packaging/candy-snatcher.spec --noconfirm --distpath dist --workpath build/pyinstaller
 if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
+if (-not (Test-Path 'dist/candy-snatcher/_internal/PySide6/plugins/multimedia/ffmpegmediaplugin.dll')) { throw 'The video plugins are missing: the player would not play.' }
 
 if ($Setup) {
   $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source

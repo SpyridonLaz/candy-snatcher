@@ -142,3 +142,40 @@ def test_the_link_route_is_served(app, link, token):
             socket.send_json({"token": token, "version": "1"})
             assert socket.receive_json() == {"do": "welcome"}
             assert len(link.connected()) == 1
+
+
+def ids(library):
+    return {item["site_id"]: item for item in queued(library)}
+
+
+@pytest.mark.parametrize("changed", [{"seconds": 300}, {"title": "Another film"}])
+def test_snatch_keeps_a_second_video_behind_the_same_path_as_its_own_item(ext, library, changed):
+    other = video(url="https://cdn.example.net/m.m3u8?k=2", **changed)
+    assert ext.post("/ext/snatch", json=video()).json() == {"state": "added"}
+    assert ext.post("/ext/snatch", json=other).json() == {"state": "added"}
+    first, second = sorted(ids(library))
+    assert second == f"{first}-2"
+
+    fresh = other | {"url": "https://cdn.example.net/m.m3u8?k=3"}
+    assert ext.post("/ext/snatch", json=fresh).json() == {"state": "again"}
+    urls = {site_id: json.loads(item["request"])["url"][-3:] for site_id, item in ids(library).items()}
+    assert urls == {first: "k=1", second: "k=3"}
+
+    for _ in range(2):
+        item = library.take_next()
+        library.finish(item["id"], title=item["title"], creator="", file_path="x", size=1, duration=None, sha256=item["site_id"])
+    assert ext.post("/ext/snatch", json=video()).json() == {"state": "known"}
+    assert ext.post("/ext/snatch", json=other).json() == {"state": "known"}
+    assert sum(library.counts().values()) == 2
+
+
+def test_snatch_takes_the_same_video_with_a_message_count_and_unknown_length(ext, library):
+    ext.post("/ext/snatch", json=video())
+    assert ext.post("/ext/snatch", json=video(title="(3) A film", seconds=0)).json() == {"state": "again"}
+    assert len(queued(library)) == 1
+
+
+def test_snatch_by_page_address_is_one_video_whatever_it_is_called(ext, library):
+    ext.post("/ext/snatch", json=video(how="page"))
+    assert ext.post("/ext/snatch", json=video(how="page", title="Other", seconds=4000)).json() == {"state": "again"}
+    assert len(queued(library)) == 1

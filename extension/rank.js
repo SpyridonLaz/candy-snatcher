@@ -43,16 +43,19 @@
     const children = [];
     let seconds = 0;
     let master = false;
-    lines.forEach((line, n) => {
+    let awaited = false; // the next address belongs to a quality
+    for (const line of lines) {
       if (/^#EXT-X-STREAM-INF:/.test(line)) {
-        master = true;
-        const next = lines.slice(n + 1).find((other) => other && !other.startsWith("#"));
-        if (next) children.push(absolute(next));
+        master = awaited = true;
       } else if (/^#EXT-X-MEDIA:/.test(line)) {
         const link = line.match(/URI="([^"]+)"/);
         if (link) children.push(absolute(link[1]));
       } else if (line.startsWith("#EXTINF:")) seconds += parseFloat(line.slice(8)) || 0;
-    });
+      else if (awaited && line && !line.startsWith("#")) {
+        children.push(absolute(line));
+        awaited = false;
+      }
+    }
     return { master, children, seconds, live: !master && !lines.includes("#EXT-X-ENDLIST"), locked };
   }
 
@@ -117,10 +120,10 @@
         } else {
           // The player hides the address, so look at what this frame loaded.
           const mine = streams.filter((media) => media.kind !== "file" && media.frameId === frame.frameId && !isAdHost(media.url));
+          const open = mine.filter((media) => !adPath(media.url) && !(lists[media.url]?.seconds > 0 && seconds > 0)); // its length does not say no
           const fitting = mine.find((media) => near(lists[media.url]?.seconds, seconds)) ||
             // Several lists that don't tell their length: the first main list that is not an ad's.
-            mine.find((media) => lists[media.url]?.master && !adPath(media.url)) ||
-            mine.find((media) => !adPath(media.url) && !(lists[media.url]?.seconds > 0 && seconds > 0)) ||
+            open.find((media) => lists[media.url]?.master) || open[0] ||
             streams.find((media) => media.kind === "file" && media.frameId === frame.frameId && media.bytes > 2e6 && !isAdHost(media.url));
           if (fitting) {
             item.how = fitting.kind === "file" ? "file" : "stream";

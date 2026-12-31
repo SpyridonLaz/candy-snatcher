@@ -156,7 +156,10 @@ def create_app(
                 site_id, page, wanted = snatch.read(data)
             except ValueError as error:
                 raise Refused(400, str(error)) from error
-            state = library.snatch(snatch.SITE, site_id, page, title, json.dumps(wanted))
+            state = library.snatch(
+                snatch.SITE, site_id, page, title, json.dumps(wanted),
+                same=lambda old_title, old: snatch.same_video(title, wanted, old_title, json.loads(old or "{}")),
+            )
         worker.wake()
         return JSONResponse({"state": state})
 

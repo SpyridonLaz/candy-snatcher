@@ -47,7 +47,13 @@ test("og tags give title and length, and broken JSON-LD is passed over", () => {
 
 for (const [canonical, url, address] of [
   ["https://videos.example.com/watch?v=7&lang=en", PAGE, "https://videos.example.com/watch?v=7&lang=en"],
-  ["https://videos.example.com/film-7", "https://videos.example.com/x#t=3", "https://videos.example.com/film-7"],
+  ["https://videos.example.com/film-7", "https://videos.example.com/x#t=3", "https://videos.example.com/x"],
+  ["https://videos.example.com/watch?v=OLD", "https://videos.example.com/watch?v=NEW", "https://videos.example.com/watch?v=NEW"],
+  ["https://videos.example.com/watch?v=7&v=8", PAGE, PAGE],
+  ["https://videos.example.com/watch/?v=7", PAGE, PAGE],
+  ["http://videos.example.com:81/watch?v=7", PAGE, PAGE],
+  ["https://videos.example.com/x", "https://videos.example.com/x#t=3", "https://videos.example.com/x"],
+  ["https://videos.example.com/x?id=9", "https://videos.example.com/x", "https://videos.example.com/x?id=9"],
   ["https://videos.example.com/watch", PAGE, PAGE],
   ["https://elsewhere.example.org/watch?v=7", PAGE, PAGE],
   ["http://[broken", `${PAGE}#t=3`, PAGE],

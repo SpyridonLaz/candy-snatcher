@@ -30,6 +30,7 @@ def test_outside_host_accepts_a_normal_web_address(address, host):
     "http://１２７.０.０.１/",
     "http://user@example.com/", "http://user:pw@example.com/", "http://127.0.0.1\\@example.com/",
     "http://example.com:99999/", "http://example.com:abc/",
+    "https://example.com/a\\b", "http://127.0.0.1\\.example.com/", "https://example.com\\x.example.net/",
     "http://exa mple.com/", "http://example.com/\n", "http://a..b.com/", "http://" + "a" * 70 + ".com/",
     "https://example.com/" + "a" * 8000,
 ])
@@ -203,3 +204,28 @@ def test_a_login_lasts_24_hours(clock):
 
 def test_keep_reads_at_most_500_cookies():
     assert snatch.Logins().keep("example.com", [cookie(name=str(n)) for n in range(600)]) == 500
+
+
+def same(how="stream", title="Film", seconds=600, old_title="Film", old_seconds=600):
+    return snatch.same_video(title, {"how": how, "seconds": seconds}, old_title, {"seconds": old_seconds})
+
+
+@pytest.mark.parametrize("found", [
+    {}, {"seconds": 612}, {"seconds": 588}, {"seconds": 13, "old_seconds": 10}, {"seconds": 0}, {"old_seconds": 0},
+    {"title": ""}, {"old_title": ""}, {"title": "(3) Film"}, {"old_title": "(12) Film"}, {"title": "(99+) Film"},
+    {"how": "page", "title": "Other", "seconds": 5},
+])
+def test_same_video_allows_small_differences_and_unknowns(found):
+    assert same(**found) is True
+
+
+@pytest.mark.parametrize("found", [
+    {"seconds": 613}, {"seconds": 587}, {"seconds": 14, "old_seconds": 10}, {"title": "Other"},
+    {"title": "Film (3)"}, {"title": "(part 2) Film"}, {"how": "file", "title": "Other"},
+])
+def test_same_video_tells_another_length_or_title_apart(found):
+    assert same(**found) is False
+
+
+def test_same_video_of_an_item_without_a_stored_length_goes_by_the_title():
+    assert snatch.same_video("Film", {"how": "stream", "seconds": 600}, "Film", {}) is True
