@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Candy Snatcher</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/48.png" alt="" width="24" height="24">
+    <h1>Candy Snatcher</h1>
+    <button id="library" class="small" type="button" title="Open Candy Snatcher">Open app</button>
+  </header>
+  <p id="problem" class="bad" role="alert" hidden></p>
+
+  <form id="pairing" hidden>
+    <p>Open Candy Snatcher on this PC, go to Settings, press “Connect a browser”, and type the code here.</p>
+    <label for="code">Pairing code</label>
+    <input id="code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required>
+    <button class="main" type="submit">Connect</button>
+  </form>
+
+  <section id="page" aria-label="On this page" hidden>
+    <p id="looking" class="quiet" role="status">Looking for the video…</p>
+    <div id="permit" hidden>
+      <p>To find videos, Candy Snatcher must be allowed to look at the pages you visit. It only looks when you ask, and only this PC gets to know.</p>
+      <button id="allow" class="main" type="button">Allow on all sites</button>
+    </div>
+    <div id="best"></div>
+    <details id="others" hidden>
+      <summary></summary>
+      <div id="rest"></div>
+    </details>
+    <button id="again" type="button" hidden>Look again</button>
+    <label id="login-row" class="switch" hidden>
+      <input id="login" type="checkbox" role="switch">
+      <span><b id="login-name"></b><small>For videos that need a login. Your cookies for this site go to Candy Snatcher on this PC only.</small></span>
+    </label>
+  </section>
+
+  <div id="actions" hidden>
+    <h2>Facebook Saved</h2>
+    <div id="blocked" hidden>
+      <p class="bad">Checks are off. Open your Saved page on Facebook and fix what it asks for first.</p>
+      <button id="resume" type="button">Turn checks on again</button>
+    </div>
+    <div class="pair">
+      <button id="import" type="button" title="Your whole Saved list and every collection. Takes a few minutes; keep the Facebook tab in view.">Import everything</button>
+      <button id="check" type="button" title="Only the newest items. This also runs by itself every 6 hours.">Check for new saves</button>
+    </div>
+    <button id="stop" type="button" hidden>Stop import</button>
+    <p id="last" role="status"></p>
+    <p id="next" class="quiet"></p>
+    <p id="counts" class="quiet"></p>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

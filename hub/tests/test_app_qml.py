@@ -1,0 +1,304 @@
+"""The screens (app/qml/Candy), loaded offscreen with a temporary library. Any QML warning fails the test."""
+
+import subprocess
+import time
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QtMsgType, qInstallMessageHandler
+from PySide6.QtGui import QImage
+from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlContext
+from PySide6.QtTest import QTest
+
+from candy_hub import config
+from candy_hub.access import Access
+from candy_hub.app import desktop as module
+from candy_hub.app import pictures
+from candy_hub.service import Hub
+from conftest import pump
+from helpers import FakeDownload, add, finish, make_worker
+from test_app_desktop import FakeTray
+
+pytestmark = pytest.mark.usefixtures("free_space")
+FFMPEG = config.find_ffmpeg()  # before any test replaces it
+
+
+@pytest.fixture
+def warnings(monkeypatch):
+    found = []
+
+    def collect(kind, context, text):
+        if kind in (QtMsgType.QtDebugMsg, QtMsgType.QtInfoMsg):
+            return
+        if "plugin does not support" not in text:  # the offscreen screen can't raise or activate
+            found.append(f"{context.file}:{context.line} {text}")
+
+    monkeypatch.setattr(module, "_to_log", collect)  # Desktop installs it
+    yield found
+    qInstallMessageHandler(None)
+
+
+@pytest.fixture
+def clip(tmp_path_factory):
+    """A real little video without sound."""
+    if FFMPEG is None:
+        return None
+    path = tmp_path_factory.mktemp("clip") / "clip.mp4"
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=180x320:rate=10:duration=2",
+                    "-pix_fmt", "yuv420p", str(path)], check=True, timeout=60,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return path
+
+
+@pytest.fixture
+def filled(library, archive, clip, clock):
+    """Three saved videos in a collection, and one each waiting, failed and unsupported."""
+    ids = []
+    for n, video_id in enumerate(("11111", "22222", "33333")):
+        clock.now += 10
+        path = archive / f"{video_id}.mp4"
+        path.write_bytes(clip.read_bytes() if clip else b"x")
+        ids.append(finish(library, video_id, title=f"Video {n}", creator="Ann", path=path, duration=2))
+    library.file_under("facebook", "700001", "Cooking", ["11111", "22222"])
+    add(library, "44444")
+    library.fail(library.take_next()["id"], "It is private")
+    add(library, "55555")
+    library.add_item("facebook", "66666", "https://example.com/p", "A post", False)
+    return ids
+
+
+def grab(video, target, seconds):
+    image = QImage(90, 160, QImage.Format.Format_RGB32)
+    image.fill(0x336699)
+    return image.save(str(target), "JPG")
+
+
+@pytest.fixture
+def window(qapp, library, monkeypatch, warnings):
+    """Builds the Desktop when asked, so a test can fill the library first."""
+    monkeypatch.setattr(module, "QSystemTrayIcon", FakeTray)
+    monkeypatch.setattr(config, "find_ffmpeg", lambda: None)
+    monkeypatch.setattr(pictures, "grab", grab)
+    built = []
+
+    def build(show=True):
+        made = module.Desktop(Hub(library, make_worker(library, FakeDownload()), Access(library)))
+        built.append(made)
+        if show:
+            made.show()
+        return made
+
+    yield build
+    for made in built:
+        made._server.close()
+        made.window.hide()
+        settle(qapp, 0.05)
+        made.engine.deleteLater()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        made.pictures.stop()
+        made.background.stop()
+
+
+def settle(app, seconds=0.4):
+    """Lets background answers arrive and animations finish."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.005)
+
+
+def run(item, script):
+    expression = QQmlExpression(qmlContext(item), item, script)
+    value = expression.evaluate()
+    assert not expression.hasError(), expression.error().toString()
+    return value[0] if isinstance(value, tuple) else value
+
+
+def items(root, kind):
+    """Every item on screen or not, by the name of its .qml file."""
+    found, todo = [], [root]
+    while todo:
+        item = todo.pop(0)
+        if item.metaObject().className().split("_QML")[0] == kind:
+            found.append(item)
+        todo += item.childItems()
+    return found
+
+
+def one(desktop, kind):
+    [found] = items(desktop.window.contentItem(), kind)
+    return found
+
+
+def ready(qapp, desktop, count=3):
+    videos = desktop.lists["videos"]
+    pump(qapp, lambda: videos.loaded and videos.count == count and len(items(desktop.window.contentItem(), "Tile")) == count)
+    settle(qapp)
+
+
+def media(player):
+    [found] = [child for child in player.children() if "MediaPlayer" in child.metaObject().className()]
+    return found
+
+
+def open_player(qapp, desktop, number):
+    player = one(desktop, "Player")
+    run(player, f"show({number})")
+    settle(qapp)
+    assert player.isVisible()
+    return player
+
+
+def test_every_screen_of_an_empty_library_loads_without_a_warning(qapp, window, warnings):
+    desktop = window()
+    ready(qapp, desktop, 0)
+    for place in ("downloads", "settings", "library"):
+        run(desktop.window.contentItem().childItems()[0], f"window.go('{place}')")
+        settle(qapp, 0.2)
+        assert desktop.window.property("place") == place
+    assert warnings == []
+
+
+def test_every_screen_of_a_filled_library_loads_without_a_warning(qapp, window, warnings, filled, library):
+    library.add_client("Chrome", "made-up-hash")
+    desktop = window()
+    ready(qapp, desktop)
+    sidebar = one(desktop, "Sidebar")
+    collection = library.collections()[0]["id"]
+    run(sidebar, f"window.go('library', {collection})")
+    ready(qapp, desktop, 2)
+    for place in ("downloads", "settings"):
+        run(sidebar, f"window.go('{place}')")
+        settle(qapp)
+    assert items(desktop.window.contentItem(), "DownloadRow")
+    run(sidebar, "window.go('library')")
+    ready(qapp, desktop)
+    items(desktop.window.contentItem(), "Tile")[0].menuWanted.emit()
+    settle(qapp, 0.2)
+    player = open_player(qapp, desktop, filled[0])
+    player.setProperty("info", True)
+    settle(qapp)
+    run(player, "hide()")
+    settle(qapp, 0.2)
+    assert warnings == []
+
+
+def test_a_click_on_the_player_never_reaches_the_wall_behind_it(qapp, window, warnings, filled):
+    desktop = window()
+    ready(qapp, desktop)
+    opened = []
+    one(desktop, "Library").opened.connect(opened.append)
+    tile = items(desktop.window.contentItem(), "Tile")[0]
+    on_tile = tile.mapToScene(QPointF(tile.width() / 2, tile.height() / 2)).toPoint()
+    QTest.mouseClick(desktop.window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, on_tile)
+    settle(qapp)
+    assert len(opened) == 1 and one(desktop, "Player").isVisible()  # the point really is on a tile
+
+    player = one(desktop, "Player")
+    shown = player.property("itemId")
+    opened.clear()
+    for info in (False, True):
+        player.setProperty("info", info)
+        settle(qapp)
+        for point in (on_tile, QPoint(60, 120), QPoint(60, 400), QPoint(640, 400), QPoint(1100, 500), QPoint(640, 5)):
+            if point.x() < 90 and point.y() < 90:
+                continue
+            run(player, "wake()")
+            QTest.mouseClick(desktop.window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+            settle(qapp, 0.55)  # longer than a double click
+    assert opened == [] and desktop.window.property("place") == "library"
+    assert desktop.window.property("collection") == 0
+    assert player.isVisible() and player.property("itemId") == shown
+    assert warnings == []
+
+
+@pytest.mark.parametrize("how", ["hide", "close"])
+def test_closing_the_window_releases_the_video(qapp, window, warnings, filled, archive, how):
+    desktop = window()
+    ready(qapp, desktop)
+    player = open_player(qapp, desktop, filled[0])
+    assert media(player).property("source").toLocalFile() == (archive / "11111.mp4").as_posix()
+    getattr(desktop.window, how)()
+    pump(qapp, lambda: not player.property("visible"))
+    assert media(player).property("source").isEmpty()
+    settle(qapp, 0.2)
+    (archive / "11111.mp4").unlink()  # nothing holds the file any more
+    assert warnings == []
+
+
+def test_stepping_stops_at_the_first_and_last_video(qapp, window, warnings, filled):
+    desktop = window()
+    ready(qapp, desktop)
+    oldest, middle, newest = filled
+    player = open_player(qapp, desktop, newest)
+    seen = []
+    for by in (-1, 1, 1, 1, -1):
+        run(player, f"step({by})")
+        settle(qapp, 0.15)
+        seen.append(player.property("itemId"))
+    assert seen == [newest, middle, oldest, oldest, middle]
+    assert player.isVisible() and warnings == []
+
+
+def test_showing_a_video_that_is_not_listed_does_nothing(qapp, window, filled):
+    desktop = window()
+    ready(qapp, desktop)
+    player = one(desktop, "Player")
+    run(player, "show(999)")
+    assert not player.isVisible() and media(player).property("source").isEmpty()
+
+
+@pytest.fixture
+def qml(qapp, window, warnings):
+    """Makes an object from a line of QML, with the window's engine."""
+    desktop = window(show=False)
+    made = []
+
+    def make(body, **properties):
+        component = QQmlComponent(desktop.engine)
+        component.setData(f"import QtQuick\nimport Candy\n{body}".encode(), "")
+        item = component.createWithInitialProperties(properties)
+        assert item is not None, component.errorString()
+        made.append((component, item))
+        return item
+
+    yield make
+    for _, item in made:
+        item.deleteLater()
+
+
+def row(qml, **changed):
+    properties = {"index": 0, "itemId": 1, "title": "T", "problem": "It broke", "link": "https://example.com",
+                  "nextTry": 0, "again": False}
+    return run(qml("DownloadRow {}", **{**properties, **changed}), "why()")
+
+
+def test_a_row_without_a_problem_says_nothing(qml):
+    assert row(qml, problem="") == ""
+
+
+@pytest.mark.parametrize("problem, said", [("It broke", "It broke."), ("Why?", "Why?"), ("No.", "No.")])
+def test_a_failed_row_gives_the_reason_as_a_sentence(qml, problem, said):
+    assert row(qml, problem=problem, again=True) == said
+
+
+def test_a_waiting_row_without_a_time_is_tried_after_the_others(qml):
+    assert row(qml) == "It broke. It is tried again after the others."
+    assert row(qml, nextTry=1) == "It broke. It is tried again after the others."
+
+
+def test_a_waiting_row_names_the_next_try(qml):
+    text = row(qml, nextTry=4_000_000_000)
+    assert text.startswith("It broke. Next try ") and " 2096 at " in text
+
+
+@pytest.mark.parametrize("seconds, shown", [
+    (0, "0:00"), (-5, "0:00"), (59.4, "0:59"), (60, "1:00"), (3599, "59:59"), (3600, "1:00:00"), (36_061, "10:01:01")])
+def test_clock(qml, seconds, shown):
+    assert run(qml("Item {}"), f"Theme.clock({seconds})") == shown
+
+
+def test_when_says_today_or_the_date(qml):
+    item = qml("Item {}")
+    assert run(item, "Theme.when(0)") == "" and run(item, "Theme.when(undefined)") == ""
+    assert run(item, "Theme.when(Date.now() / 1000)").startswith("today at ")
+    assert run(item, "Theme.when(new Date(2001, 2, 5, 7, 8).getTime() / 1000)") == "5 Mar 2001 at 07:08"

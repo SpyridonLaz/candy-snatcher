@@ -1,0 +1,138 @@
+"""The list behind the grid and the download lists."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, Property, Qt, QUrl, Signal, Slot
+
+from ..library import Library, plain
+from .background import Background
+
+SORTS: dict[str, Callable[[list[dict]], list[dict]]] = {
+    "newest": lambda rows: rows,  # as the library gives them
+    "oldest": lambda rows: rows[::-1],
+    "longest": lambda rows: sorted(rows, key=lambda row: -(row["duration"] or 0)),
+    "shortest": lambda rows: sorted(rows, key=lambda row: row["duration"] or float("inf")),
+    "title": lambda rows: sorted(rows, key=lambda row: plain(row["title"])),
+    "creator": lambda rows: sorted(rows, key=lambda row: (plain(row["creator"]), plain(row["title"]))),
+}
+FIELDS = ("itemId", "title", "creator", "duration", "source", "link", "problem", "nextTry", "filed")
+
+
+def entry(row: dict, filed: list[int]) -> dict:
+    return {
+        "itemId": row["id"],
+        "title": row["title"] or "Untitled video",
+        "creator": row["creator"],
+        "duration": row["duration"] or 0,
+        "source": QUrl.fromLocalFile(row["file_path"]) if row["file_path"] else QUrl(),
+        "link": row["source_url"],
+        "problem": row["error"],
+        "nextTry": row["next_try_at"] or 0,
+        "filed": filed,
+    }
+
+
+class VideoList(QAbstractListModel):
+    countChanged = Signal()
+    newerChanged = Signal()
+    loadedChanged = Signal()
+
+    def __init__(self, library: Library, background: Background, status: str = "done"):
+        super().__init__()
+        self._library = library
+        self._background = background
+        self._status = status
+        self._wanted = {"search": "", "collection": 0, "sort": "newest"}
+        self._rows: list[dict] = []
+        self._waiting: list[dict] | None = None  # a newer list, not shown yet
+        self._question = 0  # so a slow answer can't replace a later one
+        self._loaded = False
+
+    # what QML asks a model
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self._rows)
+
+    def roleNames(self) -> dict:
+        return {Qt.ItemDataRole.UserRole + n: QByteArray(name.encode()) for n, name in enumerate(FIELDS)}
+
+    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
+        n = role - Qt.ItemDataRole.UserRole
+        if not index.isValid() or not 0 <= index.row() < len(self._rows) or not 0 <= n < len(FIELDS):
+            return None
+        return self._rows[index.row()][FIELDS[n]]
+
+    count = Property(int, lambda self: len(self._rows), notify=countChanged)
+    loaded = Property(bool, lambda self: self._loaded, notify=loadedChanged)
+
+    def _newer(self) -> int:
+        known = {row["itemId"] for row in self._rows}
+        return sum(row["itemId"] not in known for row in self._waiting or [])
+
+    newer = Property(int, _newer, notify=newerChanged)
+
+    # what the window does
+    @Slot(str, int, str)
+    def show(self, search: str, collection: int, sort: str) -> None:
+        """Another search, collection (0: all) or order."""
+        wanted = {"search": search, "collection": collection, "sort": sort if sort in SORTS else "newest"}
+        if wanted != self._wanted or not self._loaded:
+            self._wanted = wanted
+            self._ask(at_once=True)
+
+    @Slot(bool)
+    def refresh(self, at_once: bool) -> None:
+        """Something changed. at_once=False keeps the list still and only counts what is new."""
+        self._ask(at_once)
+
+    @Slot()
+    def showNewer(self) -> None:
+        if self._waiting is not None:
+            self._apply(self._waiting)
+
+    @Slot(int, result=int)
+    def indexOf(self, item_id: int) -> int:
+        return next((n for n, row in enumerate(self._rows) if row["itemId"] == item_id), -1)
+
+    @Slot(int, result="QVariantMap")
+    def at(self, n: int) -> dict:
+        return dict(self._rows[n]) if 0 <= n < len(self._rows) else {}
+
+    def _ask(self, at_once: bool) -> None:
+        self._question += 1
+        question, wanted = self._question, dict(self._wanted)
+
+        def work() -> list[dict]:
+            rows = self._library.items(self._status, search=wanted["search"], collection=wanted["collection"] or None)
+            filing = self._library.filing()
+            return [entry(row, filing.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
+
+        def then(rows: list[dict]) -> None:
+            if question != self._question:
+                return
+            if at_once or not self._loaded:
+                self._apply(rows)
+            elif rows != self._rows:
+                self._waiting = rows
+                self.newerChanged.emit()
+
+        self._background.run(work, then)
+
+    def _apply(self, rows: list[dict]) -> None:
+        self._waiting = None
+        if rows != self._rows:
+            extra = len(rows) - len(self._rows)
+            if self._rows and extra > 0 and rows[extra:] == self._rows:
+                self.beginInsertRows(QModelIndex(), 0, extra - 1)  # only new ones on top: nothing blinks
+                self._rows = rows
+                self.endInsertRows()
+            else:
+                self.beginResetModel()
+                self._rows = rows
+                self.endResetModel()
+            self.countChanged.emit()
+        if not self._loaded:
+            self._loaded = True
+            self.loadedChanged.emit()
+        self.newerChanged.emit()

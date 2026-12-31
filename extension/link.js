@@ -1,0 +1,44 @@
+// The open line to the hub: Candy Snatcher's window can start checks and imports without you opening this extension.
+"use strict";
+
+const LINE = "ws://127.0.0.1:8765/ext/link";
+let line = null;
+
+async function connect() {
+  if (line && line.readyState <= WebSocket.OPEN) return;
+  const { token } = await remembered("token");
+  if (!token || (line && line.readyState <= WebSocket.OPEN)) return;
+  const mine = line = new WebSocket(LINE);
+  let pulse = 0;
+  mine.onopen = () => {
+    mine.send(JSON.stringify({ token, version: chrome.runtime.getManifest().version }));
+    pulse = setInterval(() => mine.send("{}"), 20000); // also keeps this worker awake
+  };
+  mine.onmessage = ({ data }) => {
+    let order;
+    try { order = JSON.parse(data); } catch { return; }
+    if (Object.hasOwn(ORDERS, order.do)) Promise.resolve(ORDERS[order.do](order)).catch(() => {});
+  };
+  mine.onclose = () => { clearInterval(pulse); if (line === mine) line = null; };
+}
+
+const ORDERS = {
+  check: () => check(true),
+  import: () => startImport(),
+  stop: async () => {
+    const importTab = await activeImport();
+    if (importTab) await chrome.tabs.sendMessage(importTab, { type: "stop-import" });
+  },
+  login: ({ site }) => lend(site),
+  /** The hub holds a newer copy of this extension. Once per version, or a copy from elsewhere would restart forever. */
+  update: async ({ version }) => {
+    const { updatedTo } = await remembered("updatedTo");
+    if (updatedTo === version || busy || (await activeImport())) return;
+    await chrome.storage.local.set({ updatedTo: version });
+    chrome.runtime.reload();
+  },
+};
+
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "line") connect(); });
+chrome.alarms.create("line", { periodInMinutes: 0.5 });
+connect();

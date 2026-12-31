@@ -1,0 +1,113 @@
+import QtQuick
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import QtQuick.Templates as T
+
+Item {
+    id: page
+    readonly property var now: hub.state
+    property string code: ""
+    property int secondsLeft: 0
+    property int clientsBefore: 0
+
+    onVisibleChanged: if (!visible) code = ""
+    onNowChanged: if (code && now.clients.length > clientsBefore) { code = ""; hub.said("The browser is paired", false) }
+    Timer {
+        interval: 1000; repeat: true; running: page.code !== ""
+        onTriggered: if (--page.secondsLeft <= 0) page.code = ""
+    }
+    FolderDialog { id: chooser; title: "Where should your videos go?"; onAccepted: hub.setArchive(selectedFolder) }
+
+    Flickable {
+        id: scroller
+        anchors.fill: parent
+        contentHeight: all.implicitHeight + 2 * Theme.xl
+        boundsBehavior: Flickable.StopAtBounds
+        T.ScrollBar.vertical: Scroll {}
+        ColumnLayout {
+            id: all
+            x: Theme.xl; y: Theme.xl
+            width: Math.min(760, scroller.width - 2 * Theme.xl)
+            spacing: Theme.m
+            Text { text: "Settings"; font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text; Layout.preferredHeight: Theme.control }
+
+            Section {
+                title: "Video folder"
+                note: page.now.archive ? `${page.now.archive}\n${page.now.free} GB free` : "Not chosen yet. Nothing is downloaded before that."
+                Press { visible: page.now.archive !== ""; text: "Open"; onClicked: hub.openArchive() }
+                Press { text: page.now.archive ? "Change" : "Choose"; main: !page.now.archive; onClicked: chooser.open() }
+            }
+            Section {
+                title: "Browser extension"
+                note: page.now.clients.length ? "Snatches the video you are looking at, and finds what you save on Facebook." : "Not installed yet. It takes a minute, once for every browser."
+                Press {
+                    text: "Connect a browser"
+                    main: false
+                    onClicked: { const made = hub.newCode(); page.clientsBefore = page.now.clients.length; page.code = made.code; page.secondsLeft = made.seconds }
+                }
+                below: [
+                    ColumnLayout {
+                        id: steps
+                        property bool open: !page.now.clients.length
+                        Layout.fillWidth: true
+                        spacing: Theme.m
+                        Press { visible: !steps.open; text: "Add it to another browser"; onClicked: steps.open = true }
+                        component Step: RowLayout {
+                            property int number
+                            property string words
+                            default property alias action: end.data
+                            visible: steps.open
+                            Layout.fillWidth: true
+                            spacing: Theme.m
+                            Rectangle { width: 26; height: 26; radius: 13; color: Theme.fill; Text { anchors.centerIn: parent; text: number; font.family: Theme.head; font.pixelSize: 14; color: Theme.text } }
+                            Label { Layout.fillWidth: true; text: words }
+                            RowLayout { id: end; spacing: Theme.s }
+                        }
+                        Step {
+                            number: 1; words: "Open the extensions page. Copy its address and paste it in the address bar."
+                            Press { text: "Chrome"; onClicked: hub.copyText("chrome://extensions", "Paste it in Chrome's address bar") }
+                            Press { text: "Edge"; onClicked: hub.copyText("edge://extensions", "Paste it in Edge's address bar") }
+                        }
+                        Step { number: 2; words: "Turn on Developer mode, then press Load unpacked." }
+                        Step {
+                            number: 3; words: "Paste the folder's path in the window that opens, and choose that folder."
+                            Press { glyph: "\ue8c8"; text: "Copy path"; main: !page.now.clients.length; onClicked: hub.copyText(hub.extensionFolder, "Path copied") }
+                            IconButton { glyph: "\ue8b7"; text: "Show the folder"; onClicked: hub.openExtensionFolder() }
+                        }
+                        Step { number: 4; words: "Pin the candy icon in the browser, press Connect a browser here, and type the code there." }
+                    },
+                    Rectangle {
+                        visible: page.code !== ""
+                        Layout.fillWidth: true
+                        implicitHeight: codeRow.implicitHeight + 2 * Theme.l
+                        radius: Theme.round; color: Theme.back
+                        ColumnLayout {
+                            id: codeRow
+                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Theme.l }
+                            Label { Layout.fillWidth: true; text: "Click the Candy Snatcher icon in your browser and type this code:" }
+                            Text { text: page.code.replace(/(\d{3})(\d{3})/, "$1 $2"); font.family: Theme.head; font.pixelSize: 44; font.letterSpacing: 4; color: Theme.mainLine }
+                            Label { text: `Works once, for ${Theme.clock(page.secondsLeft)}`; soft: true }
+                        }
+                    },
+                    Repeater {
+                        model: page.now.clients
+                        RowLayout {
+                            required property var modelData
+                            Label { Layout.fillWidth: true; text: `${parent.modelData.name}, ${parent.modelData.here ? "connected now" : "not open right now"}` }
+                            Press { text: "Disconnect"; quiet: true; onClicked: hub.removeClient(parent.modelData.id) }
+                        }
+                    }
+                ]
+            }
+            Section {
+                title: "Start with Windows"
+                note: "Keeps saving in the background. The window stays closed until you open it."
+                Toggle { text: "Start with Windows"; checked: page.now.autostart; onToggled: hub.setAutostart(checked) }
+            }
+            Section {
+                title: "Backup"
+                note: page.now.backup_reported ? `Bit Burrow last reported ${Theme.when(page.now.backup_reported)}.` : "Bit Burrow has not reported yet. To back up your videos, add the video folder as a source there."
+            }
+        }
+    }
+}

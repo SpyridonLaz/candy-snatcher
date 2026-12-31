@@ -1,0 +1,180 @@
+"""What the window's screens can see and do. The work itself is in ../service.py."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+
+from .. import autostart, config, extension_folder
+from ..service import Hub
+from .background import Background
+
+
+class Bridge(QObject):
+    stateChanged = Signal()
+    detailsChanged = Signal()
+    libraryChanged = Signal()  # a video was added, finished or filed
+    said = Signal(str, bool)  # a short message for the user; True: something went wrong
+    showRequested = Signal()  # may come from another thread
+
+    def __init__(self, hub: Hub, background: Background):
+        super().__init__()
+        self._hub = hub
+        self._background = background
+        self._state = self._tidy(hub.state())
+        self._details: dict = {}
+        self._asking = False
+        self._timer = QTimer(self, interval=1000)
+        self._timer.timeout.connect(self.look)
+
+    state = Property("QVariantMap", lambda self: self._state, notify=stateChanged)
+    details = Property("QVariantMap", lambda self: self._details, notify=detailsChanged)
+    settingsFile = Property(QUrl, lambda self: QUrl.fromLocalFile(str(config.data_dir() / "window.ini")), constant=True)
+
+    @staticmethod
+    def _tidy(state: dict) -> dict:
+        """For QML: no None in the maps, and free space only as exact as it is shown."""
+        return {
+            **state,
+            "free": round((state["free"] or 0) / 1e9),
+            "current": state["current"] or {},
+            "waiting": state["waiting"] or {},
+            "report": state["report"] or {},
+            "backup_reported": state["backup_reported"] or 0,
+        }
+
+    @Slot(bool)
+    def watch(self, wanted: bool) -> None:
+        """Follow the hub only while the window is visible."""
+        if wanted:
+            self.look()
+            self._timer.start()
+        else:
+            self._timer.stop()
+
+    @Slot()
+    def look(self) -> None:
+        if self._asking:
+            return
+        self._asking = True
+
+        def then(state: dict) -> None:
+            self._asking = False
+            state = self._tidy(state)
+            if state != self._state:
+                moved = state["version"] != self._state["version"] or state["counts"] != self._state["counts"]
+                self._state = state
+                self.stateChanged.emit()
+                if moved:
+                    self.libraryChanged.emit()
+
+        def failed(error: object) -> None:
+            self._asking = False
+
+        self._background.run(self._hub.state, then, failed)
+
+    def _do(self, work, then=lambda result: None) -> None:
+        """Does it in the background, then shows the new state."""
+
+        def done(result: object) -> None:
+            then(result)
+            self.look()
+
+        self._background.run(work, done, lambda error: self.said.emit(self._reason(error), True))
+
+    @staticmethod
+    def _reason(error: object) -> str:
+        return str(error) if isinstance(error, ValueError) else "That did not work. The details are in the log."
+
+    # one video
+    @Slot(int)
+    def inspect(self, item_id: int) -> None:
+        def then(details: dict | None) -> None:
+            self._details = {key: "" if value is None else value for key, value in (details or {}).items()}
+            self.detailsChanged.emit()
+
+        self._background.run(lambda: self._hub.details(item_id), then)
+
+    @Slot(int)
+    def showInFolder(self, item_id: int) -> None:
+        def then(item: dict | None) -> None:
+            path = Path(item["file_path"]) if item and item["file_path"] else None
+            if path is None or not item["present"]:
+                self.said.emit("The file is no longer in the archive folder.", True)
+            else:  # Explorer has its own rules for quotes, so this is one ready-made line
+                subprocess.Popen(f'explorer /select,"{path}"')
+
+        self._background.run(lambda: self._hub.details(item_id), then)
+
+    @Slot(str)
+    def openLink(self, link: str) -> None:
+        if link.startswith(("https://", "http://")):
+            QDesktopServices.openUrl(QUrl(link))
+
+    @Slot(str)
+    def copyLink(self, link: str) -> None:
+        self.copyText(link, "Link copied")
+
+    @Slot(str, str)
+    def copyText(self, text: str, done: str) -> None:
+        QGuiApplication.clipboard().setText(text)
+        self.said.emit(done, False)
+
+    # the browser
+    extensionFolder = Property(str, lambda self: str(extension_folder.folder()), constant=True)
+
+    @Slot()
+    def openExtensionFolder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(extension_folder.folder())))
+
+    @Slot(str)
+    def tellBrowser(self, command: str) -> None:
+        if command in ("check", "import", "stop"):
+            self._do(lambda: self._hub.tell_browser(command))
+
+    # downloads
+    @Slot(bool)
+    def setPaused(self, paused: bool) -> None:
+        self._do(lambda: self._hub.worker.set_paused(paused))
+
+    @Slot(int)
+    def retry(self, item_id: int) -> None:
+        self._do(lambda: self._hub.retry([item_id]))
+
+    @Slot()
+    def retryAll(self) -> None:
+        self._do(self._hub.retry_all)
+
+    # settings
+    @Slot(QUrl)
+    def setArchive(self, folder: QUrl) -> None:
+        self._do(
+            lambda: self._hub.set_archive(str(Path(folder.toLocalFile()))),
+            lambda path: self.said.emit(f"New videos go to {path}", False),
+        )
+
+    @Slot()
+    def openArchive(self) -> None:
+        if self._state["archive"]:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self._state["archive"]))
+
+    @Slot(result="QVariantMap")
+    def newCode(self) -> dict:
+        return self._hub.access.new_code()
+
+    @Slot(int)
+    def removeClient(self, client_id: int) -> None:
+        self._do(lambda: self._hub.library.remove_client(client_id))
+
+    @Slot(bool)
+    def setAutostart(self, wanted: bool) -> None:
+        def work() -> None:
+            try:
+                autostart.set_enabled(wanted)
+            except OSError as error:
+                raise ValueError(f"Windows refused the change: {error.strerror or error}") from error
+
+        self._do(work)

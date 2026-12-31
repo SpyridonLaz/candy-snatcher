@@ -1,0 +1,113 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Templates as T
+
+Item {
+    id: page
+    readonly property var now: hub.state
+    readonly property bool busy: now.current.id !== undefined
+    property string list: "queued"
+    readonly property var lists: [
+        { name: "queued", text: "Waiting", count: now.counts.queued, model: queued },
+        { name: "failed", text: "Failed", count: now.counts.failed, model: failed },
+        { name: "unsupported", text: "Not a video", count: now.counts.unsupported, model: unsupported }
+    ]
+    readonly property var open: lists.find((one) => one.name === list)
+
+    ColumnLayout {
+        anchors { fill: parent; margins: Theme.xl; bottomMargin: 0 }
+        spacing: Theme.m
+        Text { text: "Downloads"; font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text; Layout.preferredHeight: Theme.control }
+
+        Section {
+            title: page.now.paused ? "Paused" : page.busy ? page.now.current.title || "Untitled video" : page.now.waiting.text ? "Waiting" : page.now.counts.queued ? "The next one starts soon" : "Everything is saved"
+            note: page.now.paused ? `${page.now.counts.queued} waiting` : page.busy ? `${page.now.counts.done} saved, ${page.now.counts.queued} waiting` : page.now.waiting.text || `${page.now.counts.done} videos in your library`
+            bad: !page.now.paused && !page.busy && page.now.waiting.code !== undefined
+            Press { visible: page.now.waiting.code === "hold"; text: "Try now"; onClicked: hub.setPaused(false) }
+            Press {
+                visible: page.now.paused || page.busy || page.now.counts.queued > 0
+                main: page.now.paused
+                glyph: page.now.paused ? "\ue768" : "\ue769"
+                text: page.now.paused ? "Resume" : "Pause"
+                onClicked: hub.setPaused(!page.now.paused)
+            }
+            below: Meter {
+                Layout.fillWidth: true
+                visible: page.busy
+                share: page.now.current.percent === undefined || page.now.current.percent === null ? -1 : page.now.current.percent / 100
+            }
+        }
+        Section {
+            id: facebook
+            readonly property bool here: page.now.clients.some((one) => one.here)
+            readonly property bool running: here && /^(Import (starting|running|paused)|Reading|Looking for)/.test(page.now.report.text || "")
+            title: page.now.report.text ? `Facebook Saved, ${Theme.when(page.now.report.at)}` : "Facebook Saved"
+            note: !page.now.clients.length ? "Install the browser extension first, under Settings." : [page.now.report.text || "Not checked yet.", here ? "" : "Open your browser to check again."].filter(Boolean).join("\n")
+            bad: page.now.report.kind === "problem"
+            Press { visible: page.now.clients.length > 0 && !facebook.running; enabled: facebook.here; text: "Check now"; onClicked: hub.tellBrowser("check") }
+            Press { visible: page.now.clients.length > 0 && !facebook.running; enabled: facebook.here; text: "Import everything"; onClicked: hub.tellBrowser("import") }
+            Press { visible: facebook.running; text: "Stop"; onClicked: hub.tellBrowser("stop") }
+        }
+
+        RowLayout {
+            Layout.topMargin: Theme.s
+            spacing: Theme.xs
+            Repeater {
+                model: page.lists.length
+                T.AbstractButton {
+                    id: tab
+                    required property int index
+                    readonly property var one: page.lists[index]
+                    checked: page.list === one.name
+                    hoverEnabled: true
+                    focusPolicy: Qt.TabFocus
+                    implicitHeight: Theme.control
+                    implicitWidth: words.implicitWidth + 2 * Theme.l
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: `${one.text}, ${one.count}`
+                    onClicked: page.list = one.name
+                    contentItem: Item {
+                        Row {
+                            id: words
+                            anchors.centerIn: parent
+                            spacing: Theme.s
+                            Label { id: tabName; text: tab.one.text; strong: tab.checked; wrapMode: Text.NoWrap }
+                            Text { anchors.baseline: tabName.baseline; text: tab.one.count; font.family: Theme.head; font.pixelSize: 14; color: tab.one.name === "failed" && tab.one.count ? Theme.bad : Theme.soft }
+                        }
+                    }
+                    background: Rectangle {
+                        radius: height / 2
+                        color: tab.checked ? Theme.raised : tab.hovered ? Theme.hover : "transparent"
+                        border.width: tab.visualFocus ? 2 : 0; border.color: Theme.mainLine
+                    }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                }
+            }
+            Item { Layout.fillWidth: true }
+            Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Try all again"; onClicked: hub.retryAll() }
+        }
+        Label {
+            visible: page.list === "unsupported" && page.now.counts.unsupported > 0
+            Layout.fillWidth: true
+            text: "Posts, photos and links you saved. Candy Snatcher only saves videos for now, so these are kept as a list."
+            soft: true
+        }
+        ListView {
+            id: rows
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: page.open.model
+            T.ScrollBar.vertical: Scroll { x: rows.width - width }
+            leftMargin: Theme.s; rightMargin: Theme.xl
+            delegate: DownloadRow { width: rows.width - rows.leftMargin - rows.rightMargin; again: page.list === "failed" }
+            Label {
+                anchors { top: parent.top; left: parent.left; topMargin: Theme.m }
+                visible: rows.count === 0 && page.open.model.loaded
+                soft: true
+                text: ({ queued: "Nothing is waiting.", failed: "Nothing failed.", unsupported: "Nothing here." })[page.list]
+            }
+        }
+    }
+}

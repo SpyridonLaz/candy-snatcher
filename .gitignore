@@ -1,0 +1,21 @@
+# notes about the project and its owner, kept on this PC only
+.agentic/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+android/
+
+__pycache__/
+.venv/
+.pytest_cache/
+*.egg-info/
+node_modules/
+build/
+dist/
+packaging/ffmpeg/
+packaging/version.txt
+*.log
+*.db
+*.db-*
+*.pem
+.env*
