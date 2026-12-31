@@ -37,6 +37,12 @@ jobs:
         working-directory: extension
         run: npm ci && npm test
 
+      - name: Get the ffmpeg that ships with the app
+        shell: pwsh
+        run: |
+          ./packaging/build.ps1 -OnlyFfmpeg
+          "$PWD/packaging/ffmpeg" >> $env:GITHUB_PATH
+
       - name: Test the hub
         working-directory: hub
         env:

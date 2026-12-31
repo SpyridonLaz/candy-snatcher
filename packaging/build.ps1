@@ -1,6 +1,6 @@
 # Builds dist/candy-snatcher/ and, with -Setup, dist/candy-snatcher-<version>-win-x64-setup.exe + SHA256SUMS.txt.
-# Needs uv. -Setup also needs Inno Setup 6.
-param([switch]$Setup)
+# Needs uv. -Setup also needs Inno Setup 6. -OnlyFfmpeg only fetches packaging/ffmpeg/ffmpeg.exe.
+param([switch]$Setup, [switch]$OnlyFfmpeg)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Set-Location $root
@@ -30,6 +30,8 @@ if (-not (Test-Path "$ffmpeg/ffmpeg.exe")) {
   } finally { $archive.Dispose() }
   Remove-Item $zip
 }
+
+if ($OnlyFfmpeg) { return }
 
 $numbers = (($version -split '-')[0] -split '\.') + '0'
 @"
