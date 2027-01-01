@@ -70,7 +70,7 @@ def saved(library, clock):
 @pytest.fixture
 def videos(qapp, saved, work):
     model = VideoList(saved, work)
-    model.show("", 0, "newest")
+    model.show("", "", "newest")
     return model
 
 
@@ -101,15 +101,15 @@ def test_a_new_list_is_empty_and_not_loaded(qapp, library, work):
 def test_an_empty_library_still_counts_as_loaded(qapp, library, work):
     model = VideoList(library, work)
     events = watch(model)
-    model.show("", 0, "newest")
-    model.show("", 0, "newest")
+    model.show("", "", "newest")
+    model.show("", "", "newest")
     assert model.loaded and model.count == 0 and events.count("loaded") == 1
 
 
 def test_a_list_holds_only_its_status(qapp, saved, work):
     add(saved, "99999", "Waiting one")
     model = VideoList(saved, work, "queued")
-    model.show("", 0, "newest")
+    model.show("", "", "newest")
     assert titles(model) == ["Waiting one"]
 
 
@@ -123,25 +123,51 @@ def test_a_list_holds_only_its_status(qapp, saved, work):
     ("nonsense", ["Zebra", "apple", "\u00c9clair"]),
 ])
 def test_show_orders_the_videos(videos, sort, expected):
-    videos.show("", 0, sort)
+    videos.show("", "", sort)
     assert titles(videos) == expected
 
 
-def test_show_searches_and_picks_a_collection(videos, saved):
-    saved.file_under("facebook", "700001", "Food", ["11111", "22222"])
-    number = saved.collections()[0]["id"]
-    videos.show("", number, "newest")
-    assert titles(videos) == ["apple", "\u00c9clair"]
-    videos.show("ecla", number, "newest")
-    assert titles(videos) == ["\u00c9clair"] and videos.at(0)["filed"] == [number]
-    videos.show("", 0, "newest")
-    assert len(titles(videos)) == 3
+def post(library, clock, key, title):
+    """A saved post with one picture, newer than what is there."""
+    clock.now += 10
+    library.add_item("facebook", key, f"https://www.facebook.com/groups/1/posts/{key}/", title, False)
+    [row] = library._rows("SELECT id FROM items WHERE site_id=?", (key,))
+    library.finish_pictures(row["id"], title=title, creator="", creator_url="", files=[(f"{key}.jpg", 1, key)])
+
+
+@pytest.mark.parametrize("kind, expected", [
+    ("", ["Apple pie", "Zebra", "apple", "\u00c9clair"]),
+    ("videos", ["Zebra", "apple", "\u00c9clair"]),
+    ("pictures", ["Apple pie"]),
+])
+def test_show_picks_a_kind(videos, saved, clock, kind, expected):
+    post(saved, clock, "link-a", "Apple pie")
+    videos.refresh(True)
+    videos.show("", kind, "newest")
+    assert titles(videos) == expected
+
+
+def test_show_searches_within_the_kind(videos, saved, clock):
+    post(saved, clock, "link-a", "Apple pie")
+    videos.show("apple", "videos", "newest")
+    assert titles(videos) == ["apple"]
+    videos.show("apple", "pictures", "newest")
+    assert titles(videos) == ["Apple pie"] and len(videos.at(0)["pictures"]) == 1
+    videos.show("", "", "newest")
+    assert len(titles(videos)) == 4
+
+
+def test_a_post_saved_later_stays_out_of_the_videos(videos, saved, clock):
+    videos.show("", "videos", "newest")
+    post(saved, clock, "link-a", "Apple pie")
+    videos.refresh(True)
+    assert titles(videos) == ["Zebra", "apple", "\u00c9clair"] and videos.newer == 0
 
 
 def test_asking_for_the_same_again_does_nothing(videos, work):
     work.auto = False
-    videos.show("", 0, "newest")
-    videos.show("", 0, "bad-sort-means-newest")
+    videos.show("", "", "newest")
+    videos.show("", "", "bad-sort-means-newest")
     assert work.jobs == []
 
 
@@ -154,10 +180,10 @@ def test_new_videos_appear_on_top_without_a_reset(videos, saved, clock):
 
 
 def test_a_change_elsewhere_in_the_list_resets_it(videos, saved):
-    saved.file_under("facebook", "700001", "Food", ["11111"])
+    saved._write("UPDATE items SET title='Renamed' WHERE site_id='11111'")
     events = watch(videos)
     videos.refresh(True)
-    assert "reset" in events and videos.at(2)["filed"] != []
+    assert "reset" in events and videos.at(2)["title"] == "Renamed"
 
 
 def test_refresh_with_nothing_changed_touches_no_row(videos):
@@ -187,14 +213,14 @@ def test_a_still_list_is_filled_when_it_was_never_loaded(qapp, saved, work):
 def test_another_order_forgets_the_waiting_videos(videos, saved, clock):
     newer_video(saved, clock)
     videos.refresh(False)
-    videos.show("", 0, "oldest")
+    videos.show("", "", "oldest")
     assert (videos.count, videos.newer) == (4, 0)
 
 
 def test_a_late_answer_never_replaces_a_newer_one(videos, work):
     work.auto = False
-    videos.show("apple", 0, "newest")
-    videos.show("zebra", 0, "newest")
+    videos.show("apple", "", "newest")
+    videos.show("zebra", "", "newest")
     work.finish(1)
     work.finish(0)
     assert titles(videos) == ["Zebra"]
@@ -202,8 +228,8 @@ def test_a_late_answer_never_replaces_a_newer_one(videos, work):
 
 def test_an_answer_overtaken_by_a_later_question_is_dropped(videos, work):
     work.auto = False
-    videos.show("apple", 0, "newest")
-    videos.show("zebra", 0, "newest")
+    videos.show("apple", "", "newest")
+    videos.show("zebra", "", "newest")
     work.finish(0)
     assert videos.count == 3
 

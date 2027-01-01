@@ -42,7 +42,6 @@ class Hub:
             "waiting": {"code": waiting[0], "text": waiting[1]} if waiting else None,
             "current": self.worker.current(),
             "counts": self.library.counts(),
-            "collections": self.library.collections(),
             "groups": self.library.groups(),
             "stale_posts": self.library.stale_posts(),
             "clients": [client | {"here": client["id"] in here} for client in self.library.clients()],
@@ -54,12 +53,11 @@ class Hub:
         }
 
     def details(self, item_id: int) -> dict | None:
-        """One item with its collections, whether its file is still there, and its backup status."""
+        """One item, whether its file is still there, and its backup status."""
         item = self.library.item(item_id)
         if item is None:
             return None
         states, reported = self._backup.read(self.library.get("archive_dir"))
-        item["collections"] = self.library.collections_of([item_id])[item_id]
         item["present"] = bool(item["file_path"]) and Path(item["file_path"]).is_file()
         item["backup"] = burrow.STATES.get(states.get(item["sha256"], ""), burrow.UNKNOWN) if reported else ""
         return item
@@ -86,11 +84,8 @@ class Hub:
     def _name(text: str) -> str:
         return " ".join(files.clean_text(text).split())[:200]  # as long as the site's own names
 
-    def name_collection(self, collection_id: int, name: str) -> None:
-        """An own name for a collection; an empty one brings the site's name back."""
-        self.library.name_collection(collection_id, self._name(name))
-
     def name_site(self, site: str, name: str) -> None:
+        """An own name for a site; an empty one brings the original back."""
         self.library.name_site(site, self._name(name))
 
     def tell_browser(self, command: str) -> None:

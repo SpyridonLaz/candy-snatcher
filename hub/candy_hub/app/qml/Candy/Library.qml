@@ -4,13 +4,12 @@ import QtQuick.Templates as T
 
 Item {
     id: library
-    property int collection: 0
+    property string kind: ""         // videos, pictures or both
     property string site: ""         // all videos of one site
     property real tile: 200          // wanted width of a picture
     property string sort: "newest"
     property bool quiet: false       // something is in front of it
     readonly property bool atTop: grid.contentY <= grid.originY + 40
-    readonly property var chosen: (hub.state.collections || []).find((one) => one.id === collection)
     readonly property var group: Array.from(hub.groups).find((one) => one.site === site)
     signal opened(int itemId)
     signal needsFolder()
@@ -19,7 +18,7 @@ Item {
         ["newest", "Newest saved"], ["oldest", "Oldest saved"], ["longest", "Longest first"],
         ["shortest", "Shortest first"], ["title", "By title"], ["creator", "By creator"]
     ]
-    function ask() { videos.show(search.text, collection, sort, site) }
+    function ask() { videos.show(search.text, kind, sort, site) }
     function focusSearch() { search.forceActiveFocus(); search.selectAll() }
     function focusGrid() { grid.forceActiveFocus() }
     function reveal(itemId) {
@@ -27,7 +26,7 @@ Item {
         if (n >= 0) { grid.currentIndex = n; grid.positionViewAtIndex(n, GridView.Contain) }
         focusGrid()
     }
-    onCollectionChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
+    onKindChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
     onSiteChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
     onSortChanged: { ask(); grid.positionViewAtBeginning() }
     Component.onCompleted: ask()
@@ -37,9 +36,8 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.xl; bottomMargin: 0 }
         height: Theme.control
         spacing: Theme.m
-        Rectangle { visible: library.collection > 0; width: 20; height: 20; radius: 7; color: Theme.candy(library.collection || 1) }
         Text {
-            text: library.collection ? library.chosen?.name ?? "" : library.site ? library.group?.name ?? library.site : "Everything"
+            text: library.kind === "videos" ? "Videos / Reels" : library.kind === "pictures" ? "Pictures" : library.site ? library.group?.name ?? library.site : "Everything"
             textFormat: Text.PlainText
             font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text
             elide: Text.ElideRight; Layout.maximumWidth: Math.max(100, library.width - (sizer.visible ? 700 : 480))
@@ -153,7 +151,7 @@ Item {
     Empty {
         visible: videos.loaded && videos.count === 0 && search.text !== ""
         glyph: "\ue721"; title: `Nothing found for “${search.text}”`
-        advice: "Try fewer letters, or another collection."
+        advice: "Try fewer letters, or look under Everything."
         action: "Clear the search"; onActed: search.clear()
     }
 }

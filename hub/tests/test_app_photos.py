@@ -51,13 +51,13 @@ ROW = {"id": 1, "title": "", "creator": "", "duration": None, "file_path": "", "
 
 
 def test_entry_gives_the_pictures_as_file_addresses(tmp_path):
-    made = entry(ROW, [], [str(tmp_path / "a #1.jpg")])
+    made = entry(ROW, [str(tmp_path / "a #1.jpg")])
     assert made["pictures"] == [QUrl.fromLocalFile(str(tmp_path / "a #1.jpg"))]
     assert tuple(made) == FIELDS
 
 
 def test_entry_of_a_video_has_no_pictures():
-    assert entry(ROW, [])["pictures"] == []
+    assert entry(ROW)["pictures"] == []
 
 
 # bridge

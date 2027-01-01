@@ -10,7 +10,6 @@ Item {
     required property string creator
     required property real duration
     required property url source
-    required property var filed
     required property var pictures   // of a post; empty for a video
     property bool current: false     // chosen with the keyboard
     property bool still: false       // no previews right now
@@ -84,14 +83,6 @@ Item {
             component Mark: Text { color: Theme.glassInk; font.pixelSize: 13; style: Text.Outline; styleColor: "#99000000"; anchors.verticalCenter: parent.verticalCenter }
             Mark { text: "\ue91b"; font.family: Theme.icons }
             Mark { visible: tile.pictures.length > 1; text: tile.pictures.length; font.family: Theme.head }
-        }
-        Row {   // the candies of its collections
-            anchors { left: parent.left; top: parent.top; margins: Theme.s }
-            spacing: 3
-            Repeater {
-                model: tile.filed
-                Rectangle { required property int modelData; width: 14; height: 14; radius: 5; color: Theme.candy(modelData); border.color: "#66000000" }
-            }
         }
     }
     // Rounded corners: clip only cuts straight, so the corners are painted over.

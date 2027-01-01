@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 
-// Gives a site or a collection in the sidebar your own name.
+// Gives a site in the sidebar your own name.
 T.Popup {
     id: box
     property var about: ({})         // {name, original}

@@ -44,7 +44,7 @@ def titles(*numbers):
 
 def start(videos, save, *numbers):
     save(*numbers)
-    videos.show("", 0, "newest")
+    videos.show("", "", "newest")
     assert shown(videos) == titles(*sorted(numbers, reverse=True))
     return watch(videos)
 
@@ -92,7 +92,7 @@ def test_any_other_change_is_a_reset(library, videos, save, change, also_new):
 
 
 def test_the_first_videos_of_an_empty_list_are_a_reset(videos, save):
-    videos.show("", 0, "newest")
+    videos.show("", "", "newest")
     seen = watch(videos)
     save(1, 2)
     videos.refresh(True)

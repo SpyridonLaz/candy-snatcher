@@ -235,17 +235,8 @@ def test_collections_lists_only_those_with_a_saved_video_with_counts_by_name(lib
     assert [(c["name"], c["count"]) for c in library.collections()] == [("\u00c9clair", 2), ("zebra", 1)]
 
 
-def test_an_empty_library_has_no_collections_and_no_filing(library):
-    assert library.collections() == [] and library.filing() == {}
-
-
-def test_filing_maps_each_item_to_its_collection_ids(library):
-    first = finish(library, "11111")
-    finish(library, "22222")
-    library.file_under("facebook", "700001", "A", ["11111"])
-    library.file_under("facebook", "700002", "B", ["11111"])
-    assert {key: sorted(value) for key, value in library.filing().items()} == {
-        first: sorted(c["id"] for c in library.collections())}
+def test_an_empty_library_has_no_collections(library):
+    assert library.collections() == []
 
 
 @pytest.mark.parametrize("given, expected", [

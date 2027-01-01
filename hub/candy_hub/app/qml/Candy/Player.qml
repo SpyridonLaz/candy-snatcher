@@ -331,21 +331,6 @@ Item {
                     Label { text: "Creator"; soft: true; font.pixelSize: Theme.small }
                     CreatorName { id: who; width: parent.width; itemId: player.itemId; text: panel.about.creator || ""; color: Theme.mainLine }
                 }
-                Column {
-                    visible: names.count > 0
-                    width: parent.width; spacing: Theme.xs
-                    Label { text: "Collections"; soft: true; font.pixelSize: Theme.small }
-                    Repeater {
-                        id: names
-                        model: (hub.state.collections || []).filter((one) => (player.video.filed || []).includes(one.id))
-                        Row {
-                            required property var modelData
-                            spacing: Theme.s
-                            Rectangle { width: 14; height: 14; radius: 5; color: Theme.candy(parent.modelData.id); anchors.verticalCenter: parent.verticalCenter }
-                            Label { text: parent.modelData.name }
-                        }
-                    }
-                }
                 Fact { name: "Downloaded"; value: Theme.when(panel.about.finished_at) }
                 Fact { name: "File"; value: panel.about.present === false ? "No longer in the archive folder" : panel.about.size ? `${Theme.megabytes(panel.about.size)}` : "" }
                 Fact { name: "Note"; value: panel.about.error || "" }

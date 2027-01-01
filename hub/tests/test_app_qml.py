@@ -165,9 +165,10 @@ def test_every_screen_of_a_filled_library_loads_without_a_warning(qapp, window, 
     desktop = window()
     ready(qapp, desktop)
     sidebar = one(desktop, "Sidebar")
-    collection = library.collections()[0]["id"]
-    run(sidebar, f"window.go('library', {collection})")
-    ready(qapp, desktop, 2)
+    run(sidebar, "window.go('library', 'videos', 'facebook')")
+    ready(qapp, desktop)
+    run(sidebar, "window.go('library', 'pictures', 'facebook')")
+    ready(qapp, desktop, 0)
     for place in ("downloads", "settings"):
         run(sidebar, f"window.go('{place}')")
         settle(qapp)
@@ -208,7 +209,7 @@ def test_a_click_on_the_player_never_reaches_the_wall_behind_it(qapp, window, wa
             QTest.mouseClick(desktop.window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
             settle(qapp, 0.55)  # longer than a double click
     assert opened == [] and desktop.window.property("place") == "library"
-    assert desktop.window.property("collection") == 0
+    assert desktop.window.property("kind") == ""
     assert player.isVisible() and player.property("itemId") == shown
     assert warnings == []
 

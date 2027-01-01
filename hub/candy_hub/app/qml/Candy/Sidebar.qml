@@ -5,15 +5,17 @@ import QtQuick.Templates as T
 Rectangle {
     id: sidebar
     property string place
-    property int collection
+    property string kind             // videos, pictures or both ("")
     property string site             // all videos of one site; "": not chosen
-    property string folded: "[]"     // the sites whose collections are folded away, as JSON
-    signal chosen(string where, int which, string site)
+    property string folded: "[]"     // the sites whose videos and pictures are folded away, as JSON
+    signal chosen(string where, string which, string site)
     readonly property var rows: {
         const all = []
         for (const one of hub.groups) {
             all.push(Object.assign({ group: true }, one))
-            if (!isFolded(one.site)) for (const each of one.collections) all.push(Object.assign({ group: false }, each))
+            if (isFolded(one.site)) continue
+            if (one.videos) all.push({ group: false, site: one.site, kind: "videos", glyph: "\ue714", name: "Videos / Reels", count: one.videos })
+            if (one.pictures) all.push({ group: false, site: one.site, kind: "pictures", glyph: "\ue91b", name: "Pictures", count: one.pictures })
         }
         return all
     }
@@ -37,9 +39,9 @@ Rectangle {
         }
         NavItem {
             Layout.fillWidth: true
-            glyph: "\ue714"; text: "Everything"; count: sidebar.counts.done
-            checked: sidebar.place === "library" && sidebar.collection === 0 && sidebar.site === ""
-            onClicked: sidebar.chosen("library", 0, "")
+            glyph: "\ue80f"; text: "Everything"; count: sidebar.counts.done
+            checked: sidebar.place === "library" && sidebar.kind === "" && sidebar.site === ""
+            onClicked: sidebar.chosen("library", "", "")
         }
         ListView {
             id: list
@@ -59,14 +61,14 @@ Rectangle {
                 required property var modelData
                 width: list.width
                 group: modelData.group
-                folds: group && modelData.collections.length > 0
+                folds: group
                 folded: folds && sidebar.isFolded(modelData.site)
                 inset: group ? 0 : Theme.l
-                editable: true
-                candy: group ? "transparent" : Theme.candy(modelData.id)
+                editable: group
+                glyph: modelData.glyph ?? ""
                 text: modelData.name; count: modelData.count
-                checked: sidebar.place === "library" && (group ? sidebar.site === modelData.site : sidebar.collection === modelData.id)
-                onClicked: group ? sidebar.chosen("library", 0, modelData.site) : sidebar.chosen("library", modelData.id, "")
+                checked: sidebar.place === "library" && sidebar.site === modelData.site && sidebar.kind === (modelData.kind ?? "")
+                onClicked: sidebar.chosen("library", modelData.kind ?? "", modelData.site)
                 onFoldWanted: (wanted) => sidebar.fold(modelData.site, wanted)
                 onRenameWanted: {
                     renaming.target = modelData
@@ -79,7 +81,7 @@ Rectangle {
         NowSaving {
             Layout.fillWidth: true
             Layout.bottomMargin: Theme.s
-            onOpened: sidebar.chosen("downloads", 0, "")
+            onOpened: sidebar.chosen("downloads", "", "")
         }
         NavItem {
             Layout.fillWidth: true
@@ -87,18 +89,18 @@ Rectangle {
             count: sidebar.counts.failed || sidebar.counts.queued + sidebar.counts.downloading
             alert: sidebar.counts.failed > 0
             checked: sidebar.place === "downloads"
-            onClicked: sidebar.chosen("downloads", 0, "")
+            onClicked: sidebar.chosen("downloads", "", "")
         }
         NavItem {
             Layout.fillWidth: true
             glyph: "\ue713"; text: "Settings"
             checked: sidebar.place === "settings"
-            onClicked: sidebar.chosen("settings", 0, "")
+            onClicked: sidebar.chosen("settings", "", "")
         }
     }
     RenameBox {
         id: renaming
         property var target: ({})
-        onNamed: (name) => target.group ? hub.nameSite(target.site, name) : hub.nameCollection(target.id, name)
+        onNamed: (name) => hub.nameSite(target.site, name)
     }
 }

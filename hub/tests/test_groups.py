@@ -1,4 +1,4 @@
-"""Sites and their collections with own names, and the page of who posted a video."""
+"""Sites with own names, their videos and pictures, and the page of who posted a video."""
 
 import json
 
@@ -33,22 +33,31 @@ def asked(site, how="page"):
     return json.dumps({"how": how, "site": site, "url": f"https://{site}/v"})
 
 
+def post(library, key, title="p", url=None):
+    """A saved post with one picture."""
+    library.add_item("facebook", key, url or f"https://www.facebook.com/groups/1/posts/{key}/", title, False)
+    [row] = library._rows("SELECT id FROM items WHERE site_id=?", (key,))
+    library.finish_pictures(row["id"], title=title, creator="", creator_url="",
+                            files=[(f"{key}-1.jpg", 1, f"{key}a"), (f"{key}-2.jpg", 1, f"{key}b")])
+    return row["id"]
+
+
 @pytest.fixture
 def two_sites(library):
     finish(library, "11111", title="One")
     finish(library, "22222", title="Two")
     web(library, "a", asked("video.example"), "Three")
-    library.file_under("facebook", "700001", "Cooking", ["11111"])
+    post(library, "link-a", "Four")
+    library.file_under("facebook", "700001", "Cooking", ["11111", "link-a"])
     return library
 
 
-@pytest.fixture
-def number(two_sites):
-    return two_sites.collections()[0]["id"]
-
-
 def summary(library):
-    return [(g["site"], g["name"], g["original"], g["count"], [c["name"] for c in g["collections"]]) for g in library.groups()]
+    return [(g["site"], g["name"], g["original"], g["count"], g["videos"], g["pictures"]) for g in library.groups()]
+
+
+def titles(library, status="done", **more):
+    return sorted(row["title"] for row in library.items(status, **more))
 
 
 # groups
@@ -56,17 +65,33 @@ def test_an_empty_library_has_no_groups(library):
     assert library.groups() == []
 
 
-def test_every_site_with_saved_videos_is_a_group_with_its_collections(two_sites):
+def test_every_site_counts_its_videos_and_its_posts_with_pictures(two_sites):
     assert summary(two_sites) == [
-        ("facebook", "Facebook", "Facebook", 2, ["Cooking"]),  # groups with collections come first
-        ("video.example", "video.example", "video.example", 1, []),
+        ("facebook", "Facebook", "Facebook", 3, 2, 1),  # a post with two pictures counts once
+        ("video.example", "video.example", "video.example", 1, 1, 0),
     ]
+
+
+def test_a_site_with_only_posts_counts_no_videos(library):
+    post(library, "link-a")
+    assert summary(library) == [("facebook", "Facebook", "Facebook", 1, 0, 1)]
+
+
+def test_groups_say_nothing_of_collections(two_sites):
+    assert all("collections" not in group for group in two_sites.groups())
+
+
+def test_facebook_comes_first_and_the_others_by_name(two_sites):
+    web(two_sites, "b", asked("another.example"))
+    two_sites.name_site("facebook", "zzz")
+    two_sites.name_site("video.example", "\u00c1aa")
+    assert [g["site"] for g in two_sites.groups()] == ["facebook", "video.example", "another.example"]
 
 
 @pytest.mark.parametrize("request_text", ["", "not json", "{}", "[1]"])
 def test_a_web_video_without_a_readable_site_is_under_other_sites(library, request_text):
     web(library, "a", request_text)
-    assert summary(library) == [("web", "Other sites", "Other sites", 1, [])]
+    assert summary(library) == [("web", "Other sites", "Other sites", 1, 1, 0)]
     assert len(library.items("done", group="web")) == 1
 
 
@@ -75,53 +100,61 @@ def test_waiting_videos_make_no_group(library):
     assert library.groups() == []
 
 
-def test_a_site_can_be_listed_alone_with_search_and_collection(two_sites, number):
-    titles = lambda **more: sorted(row["title"] for row in two_sites.items("done", **more))
-    assert titles(group="facebook") == ["One", "Two"]
-    assert titles(group="video.example") == ["Three"]
-    assert titles(group="facebook", search="two") == ["Two"]
-    assert titles(group="video.example", collection=number) == []
-    assert titles(group="nowhere") == []
-    assert titles(group="") == ["One", "Three", "Two"]
+# the kind filter
+@pytest.mark.parametrize("kind, expected", [
+    ("", ["Four", "One", "Three", "Two"]), ("videos", ["One", "Three", "Two"]), ("pictures", ["Four"]),
+])
+def test_items_can_be_limited_to_a_kind(two_sites, kind, expected):
+    assert titles(two_sites, kind=kind) == expected
 
 
-def test_the_video_list_shows_one_site(qapp, two_sites):
+@pytest.mark.parametrize("group, kind, expected", [
+    ("facebook", "", ["Four", "One", "Two"]),
+    ("facebook", "videos", ["One", "Two"]),
+    ("facebook", "pictures", ["Four"]),
+    ("video.example", "videos", ["Three"]),
+    ("video.example", "pictures", []),
+    ("nowhere", "", []),
+])
+def test_a_kind_can_be_limited_to_a_site(two_sites, group, kind, expected):
+    assert titles(two_sites, group=group, kind=kind) == expected
+
+
+def test_a_kind_can_be_searched(two_sites):
+    assert titles(two_sites, kind="videos", search="o") == ["One", "Two"]
+    assert titles(two_sites, kind="pictures", search="o") == ["Four"]
+    assert titles(two_sites, kind="pictures", search="one") == []
+    assert titles(two_sites, group="facebook", kind="videos", search="two") == ["Two"]
+
+
+def test_a_kind_can_be_limited_to_a_collection(two_sites):
+    number = two_sites.collections()[0]["id"]
+    assert titles(two_sites, collection=number, kind="videos") == ["One"]
+    assert titles(two_sites, collection=number, kind="pictures") == ["Four"]
+
+
+def test_the_video_list_shows_one_site_and_kind(qapp, two_sites):
     model = VideoList(two_sites, Manual(auto=True))
-    model.show("", 0, "newest", "video.example")
-    assert [model.at(n)["title"] for n in range(model.rowCount())] == ["Three"]
-    model.show("", 0, "newest")
-    assert model.rowCount() == 3
+    listed = lambda: sorted(model.at(n)["title"] for n in range(model.rowCount()))
+    model.show("", "", "newest", "video.example")
+    assert listed() == ["Three"]
+    model.show("", "videos", "newest", "facebook")
+    assert listed() == ["One", "Two"]
+    model.show("", "pictures", "newest", "facebook")
+    assert listed() == ["Four"]
+    model.show("", "", "newest")
+    assert model.rowCount() == 4
 
 
 # own names
-def test_an_own_name_is_shown_and_the_site_name_kept(two_sites, number):
-    two_sites.name_collection(number, "Food")
-    [collection] = two_sites.collections()
-    assert (collection["name"], collection["original"]) == ("Food", "Cooking")
-    first = two_sites.items("done", search="one")[0]["id"]
-    assert two_sites.collections_of([first]) == {first: ["Food"]}
-
-
-@pytest.mark.parametrize("back", ["", "Cooking"])
-def test_an_empty_or_the_original_name_takes_the_own_name_away(two_sites, number, back):
-    two_sites.name_collection(number, "Food")
-    two_sites.name_collection(number, back)
-    two_sites.file_under("facebook", "700001", "Cuisine", [])
-    assert two_sites.collections()[0]["name"] == "Cuisine"
-
-
-def test_an_own_name_outlives_a_new_name_on_the_site_and_a_restart(tmp_path):
+def test_an_own_site_name_is_kept_over_a_restart(tmp_path):
     first = Library(tmp_path / "a.db")
     finish(first, "11111")
-    first.file_under("facebook", "700001", "Cooking", ["11111"])
-    first.name_collection(first.collections()[0]["id"], "\u03a6\u03b1\u03b3\u03b7\u03c4\u03ac")
-    first.name_site("facebook", "FB")
-    first.file_under("facebook", "700001", "Cuisine", ["11111"])
+    first.name_site("facebook", "\u03a6\u03b1\u03b3\u03b7\u03c4\u03ac")
     first.close()
     again = Library(tmp_path / "a.db")
     [group] = again.groups()
-    assert (group["name"], group["original"]) == ("FB", "Facebook")
-    assert [(c["name"], c["original"]) for c in group["collections"]] == [("\u03a6\u03b1\u03b3\u03b7\u03c4\u03ac", "Cuisine")]
+    assert (group["name"], group["original"]) == ("\u03a6\u03b1\u03b3\u03b7\u03c4\u03ac", "Facebook")
     again.close()
 
 
@@ -133,13 +166,10 @@ def test_a_site_gets_its_name_back(two_sites, back):
     assert two_sites._rows("SELECT * FROM site_labels") == []
 
 
-def test_every_new_name_changes_the_version(two_sites, number):
-    seen = [two_sites.version()]
-    two_sites.name_collection(number, "Food")
-    seen.append(two_sites.version())
+def test_a_new_site_name_changes_the_version(two_sites):
+    before = two_sites.version()
     two_sites.name_site("facebook", "FB")
-    seen.append(two_sites.version())
-    assert len(set(seen)) == 3
+    assert two_sites.version() != before
 
 
 @pytest.fixture
@@ -149,22 +179,20 @@ def hub(library, monkeypatch):
 
 
 @pytest.mark.parametrize("typed, kept", [
-    ("  My \n\t food  ", "My food"), ("x" * 300, "x" * 200), ("   ", "Cooking"), ("a\x00b\ud83c", None),
+    ("  My \n\t food  ", "My food"), ("x" * 300, "x" * 200), ("   ", "Facebook"), ("a\x00b\ud83c", None),
 ])
-def test_a_typed_name_is_tidied_and_cut(hub, two_sites, number, typed, kept):
-    hub.name_collection(number, typed)
-    name = two_sites.collections()[0]["name"]
+def test_a_typed_site_name_is_tidied_and_cut(hub, two_sites, typed, kept):
+    hub.name_site("facebook", typed)
+    name = two_sites.groups()[0]["name"]
     name.encode()  # can be stored and shown
     assert kept is None or name == kept
-    hub.name_site("facebook", typed)
-    assert two_sites.groups()[0]["name"] == (name if typed.strip() else "Facebook")
 
 
 def test_the_state_holds_the_groups(hub, two_sites):
     assert [group["site"] for group in hub.state()["groups"]] == ["facebook", "video.example"]
 
 
-def test_the_window_hears_of_groups_only_when_they_change(qapp, hub, two_sites, number):
+def test_the_window_hears_of_groups_only_when_they_change(qapp, hub, two_sites):
     bridge = Bridge(hub, Manual(auto=True))
     heard = []
     bridge.groupsChanged.connect(lambda: heard.append([g["name"] for g in bridge.groups]))
@@ -173,9 +201,10 @@ def test_the_window_hears_of_groups_only_when_they_change(qapp, hub, two_sites, 
     bridge.look()
     assert heard == []
     bridge.nameSite("facebook", "FB")
-    bridge.nameCollection(number, "Food")
+    post(two_sites, "link-b")
+    bridge.look()
     assert len(heard) == 2 and heard[-1][0] == "FB"
-    assert bridge.groups[0]["collections"][0]["name"] == "Food"
+    assert (bridge.groups[0]["videos"], bridge.groups[0]["pictures"]) == (2, 2)
 
 
 # the creator's page
@@ -350,16 +379,6 @@ def test_a_failed_lookup_says_why_and_can_be_tried_again(clicking, library, look
     bridge.openCreator(number)
     work.finish()
     assert opened == [PAGE]
-
-
-def test_a_long_site_name_saved_unchanged_makes_no_own_name(hub, library):
-    long = "y" * 200
-    finish(library, "11111")
-    library.file_under("facebook", "700001", long, ["11111"])
-    number = library.collections()[0]["id"]
-    hub.name_collection(number, long)
-    library.file_under("facebook", "700001", "Renamed on the site", ["11111"])
-    assert library.collections()[0]["name"] == "Renamed on the site"
 
 
 def test_a_third_lookup_waits_until_one_of_two_has_ended(clicking, library, lookups, opened):

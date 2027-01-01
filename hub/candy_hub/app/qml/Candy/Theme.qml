@@ -29,10 +29,6 @@ QtObject {
     readonly property color glassInk: "#ffffff"
     readonly property color glassSoft: "#ccffffff"
 
-    // one candy per collection
-    readonly property var candies: ["#ff7aa8", "#5fd6b4", "#6bb8ff", "#ff9b54", "#b99bff", "#b7dc5a", "#ff7464", "#58cfe0"]
-    function candy(collectionId) { return candies[(collectionId - 1 + candies.length) % candies.length] }
-
     // sizes
     readonly property int xs: 4
     readonly property int s: 8

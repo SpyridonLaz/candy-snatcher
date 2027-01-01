@@ -17,7 +17,7 @@ class Bridge(QObject):
     stateChanged = Signal()
     groupsChanged = Signal()  # apart from the state, which changes every second during a download
     detailsChanged = Signal()
-    libraryChanged = Signal()  # a video was added, finished or filed
+    libraryChanged = Signal()  # something was added, finished or put in another place
     said = Signal(str, bool)  # a short message for the user; True: something went wrong
     showRequested = Signal()  # may come from another thread
 
@@ -146,11 +146,7 @@ class Bridge(QObject):
 
         self._background.run(lambda: self._hub.creator_page(item_id), then, failed)
 
-    # own names in the sidebar; an empty one brings the site's name back
-    @Slot(int, str)
-    def nameCollection(self, collection_id: int, name: str) -> None:
-        self._do(lambda: self._hub.name_collection(collection_id, name))
-
+    # an own name in the sidebar; an empty one brings the site's name back
     @Slot(str, str)
     def nameSite(self, site: str, name: str) -> None:
         self._do(lambda: self._hub.name_site(site, name))

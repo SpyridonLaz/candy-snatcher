@@ -29,7 +29,7 @@ def test_state_of_a_new_library(hub):
     assert (state["archive"], state["free"], state["paused"]) == ("", None, False)
     assert state["waiting"]["code"] == "no-archive" and state["waiting"]["text"]
     assert (state["current"], state["report"], state["backup_reported"]) == (None, None, None)
-    assert (state["collections"], state["clients"], state["autostart"]) == ([], [], False)
+    assert (state["groups"], state["clients"], state["autostart"]) == ([], [], False)
     assert state["counts"]["queued"] == 0 and state["version"] is not None
 
 
@@ -47,7 +47,7 @@ def test_state_has_no_free_space_when_the_drive_is_gone(hub, archive, monkeypatc
     assert hub.state()["free"] is None
 
 
-def test_state_reports_pause_report_collections_clients_and_autostart(hub, library):
+def test_state_reports_pause_report_groups_clients_and_autostart(hub, library):
     hub.worker.set_paused(True)
     autostart.set_enabled(True)
     library.set("report", json.dumps({"kind": "check", "text": "ok", "at": 1}))
@@ -58,7 +58,8 @@ def test_state_reports_pause_report_collections_clients_and_autostart(hub, libra
     assert state["paused"] is True and library.get("paused") == "1"
     assert state["report"]["text"] == "ok"
     assert [c["name"] for c in state["clients"]] == ["Chrome"] and "token_hash" not in state["clients"][0]
-    assert [(c["name"], c["count"]) for c in state["collections"]] == [("Cooking", 1)]
+    assert [(g["site"], g["count"], g["videos"], g["pictures"]) for g in state["groups"]] == [("facebook", 1, 1, 0)]
+    assert "collections" not in state and "collections" not in state["groups"][0]
     assert state["autostart"] is (__import__("sys").platform == "win32")
 
 
@@ -66,13 +67,13 @@ def test_details_of_a_missing_item_is_none(hub):
     assert hub.details(999) is None
 
 
-def test_details_names_collections_and_says_whether_the_file_is_there(hub, library, archive):
+def test_details_leaves_out_collections_and_says_whether_the_file_is_there(hub, library, archive):
     video = archive / "a.mp4"
     video.write_bytes(b"x")
     number = finish(library, "11111", title="T", path=video)
     library.file_under("facebook", "700001", "Cooking", ["11111"])
     details = hub.details(number)
-    assert (details["title"], details["collections"], details["present"]) == ("T", ["Cooking"], True)
+    assert (details["title"], details["present"]) == ("T", True) and "collections" not in details
     video.unlink()
     assert hub.details(number)["present"] is False
 

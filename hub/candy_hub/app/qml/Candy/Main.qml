@@ -9,7 +9,7 @@ Window {
     color: Theme.back
 
     property string place: "library"   // library, downloads or settings
-    property int collection: 0         // 0: all videos
+    property string kind: ""           // videos, pictures or both
     property string site: ""           // all videos of one site
     property int before: Window.Windowed
 
@@ -22,7 +22,7 @@ Window {
     }
     function go(where, which, group) {
         site = group || ""
-        collection = which || 0
+        kind = which || ""
         place = where
         if (where === "library") library.focusGrid()
     }
@@ -50,7 +50,7 @@ Window {
         width: 252
         enabled: !player.visible     // clicks go through to what lies behind
         place: window.place
-        collection: window.collection
+        kind: window.kind
         site: window.site
         onChosen: (where, which, group) => window.go(where, which, group)
     }
@@ -61,7 +61,7 @@ Window {
             id: library
             anchors.fill: parent
             visible: window.place === "library"
-            collection: window.collection
+            kind: window.kind
             site: window.site
             quiet: player.visible
             onOpened: (itemId) => player.show(itemId)
@@ -87,9 +87,9 @@ Window {
             queued.refresh(true); failed.refresh(true); unsupported.refresh(true); skipped.refresh(true)
         }
     }
-    Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.collection, window.site); library.focusSearch() } }
+    Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.kind, window.site); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+1"; enabled: !player.visible; onActivated: window.go("library") }
     Shortcut { sequence: "Ctrl+2"; enabled: !player.visible; onActivated: window.go("downloads") }
     Shortcut { sequence: "Ctrl+3"; enabled: !player.visible; onActivated: window.go("settings") }
-    Component.onCompleted: { queued.show("", 0, "newest"); failed.show("", 0, "newest"); unsupported.show("", 0, "newest"); skipped.show("", 0, "newest") }
+    Component.onCompleted: { queued.show("", "", "newest"); failed.show("", "", "newest"); unsupported.show("", "", "newest"); skipped.show("", "", "newest") }
 }

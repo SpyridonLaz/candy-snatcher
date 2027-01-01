@@ -354,36 +354,21 @@ class Library:
         )
 
     def groups(self) -> list[dict]:
-        """Every site with saved videos, and its collections."""
+        """Every site with something saved, and how many videos and posts with pictures."""
         labels = {row["site"]: row["label"] for row in self._rows("SELECT site, label FROM site_labels")}
-        filed: dict[str, list[dict]] = {}
-        for one in self.collections():
-            filed.setdefault(one["site"], []).append(one)
         found = []
-        for row in self._rows(f"SELECT {SITE_OF} AS site, COUNT(*) AS count FROM items WHERE status='done' GROUP BY 1"):
+        for row in self._rows(
+            f"SELECT {SITE_OF} AS site, COUNT(*) AS count, SUM(id IN (SELECT item_id FROM pictures)) AS pictures FROM items WHERE status='done' GROUP BY 1"
+        ):
             original = SITE_NAMES.get(row["site"], row["site"])
-            found.append({
-                "site": row["site"], "name": labels.get(row["site"]) or original, "original": original,
-                "count": row["count"], "collections": filed.get(row["site"], []),
-            })
-        return sorted(found, key=lambda one: (not one["collections"], plain(one["name"]), one["site"]))
-
-    def name_collection(self, collection_id: int, label: str) -> None:
-        """The user's own name for it. The site's name, or nothing, takes the own name away."""
-        self._write("UPDATE collections SET label=CASE WHEN name=? THEN '' ELSE ? END WHERE id=?", (label, label, collection_id))
+            found.append({**row, "videos": row["count"] - row["pictures"], "name": labels.get(row["site"]) or original, "original": original})
+        return sorted(found, key=lambda one: (one["site"] != "facebook", plain(one["name"]), one["site"]))
 
     def name_site(self, site: str, label: str) -> None:
         if label in ("", SITE_NAMES.get(site, site)):
             self._write("DELETE FROM site_labels WHERE site=?", (site,))
         else:
             self._write("INSERT INTO site_labels VALUES (?, ?) ON CONFLICT (site) DO UPDATE SET label=excluded.label", (site, label))
-
-    def filing(self) -> dict[int, list[int]]:
-        """Which collections each item is in, by id."""
-        result: dict[int, list[int]] = {}
-        for row in self._rows("SELECT item_id, collection_id FROM item_collections ORDER BY collection_id"):
-            result.setdefault(row["item_id"], []).append(row["collection_id"])
-        return result
 
     def collections_of(self, item_ids: list[int]) -> dict[int, list[str]]:
         """The names of the collections each item is in."""
@@ -551,8 +536,8 @@ class Library:
         rows = self._rows("SELECT * FROM items WHERE id=?", (item_id,))
         return rows[0] if rows else None
 
-    def items(self, status: str, *, search: str = "", collection: int | None = None, group: str = "") -> list[dict]:
-        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator."""
+    def items(self, status: str, *, search: str = "", collection: int | None = None, group: str = "", kind: str = "") -> list[dict]:
+        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator. kind: videos, pictures or "" for both."""
         sql, args = ("SELECT * FROM items WHERE skipped", []) if status == "skipped" else ("SELECT * FROM items WHERE status=? AND NOT skipped", [status])
         for word in plain(search).split():
             sql += " AND instr(plain(title || ' ' || creator), ?) > 0"
@@ -560,6 +545,8 @@ class Library:
         if collection is not None:
             sql += " AND id IN (SELECT item_id FROM item_collections WHERE collection_id=?)"
             args.append(collection)
+        if kind:
+            sql += f" AND id {'' if kind == 'pictures' else 'NOT '}IN (SELECT item_id FROM pictures)"
         if group:
             sql += f" AND {SITE_OF}=?"
             args.append(group)

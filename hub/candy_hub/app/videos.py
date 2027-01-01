@@ -17,10 +17,10 @@ SORTS: dict[str, Callable[[list[dict]], list[dict]]] = {
     "title": lambda rows: sorted(rows, key=lambda row: plain(row["title"])),
     "creator": lambda rows: sorted(rows, key=lambda row: (plain(row["creator"]), plain(row["title"]))),
 }
-FIELDS = ("itemId", "title", "creator", "duration", "source", "link", "problem", "nextTry", "filed", "pictures")
+FIELDS = ("itemId", "title", "creator", "duration", "source", "link", "problem", "nextTry", "pictures")
 
 
-def entry(row: dict, filed: list[int], pictures: list[str] = ()) -> dict:
+def entry(row: dict, pictures: list[str] = ()) -> dict:
     return {
         "itemId": row["id"],
         "title": row["title"] or "Untitled video",
@@ -30,7 +30,6 @@ def entry(row: dict, filed: list[int], pictures: list[str] = ()) -> dict:
         "link": row["source_url"],
         "problem": row["error"],
         "nextTry": row["next_try_at"] or 0,
-        "filed": filed,
         "pictures": [QUrl.fromLocalFile(path) for path in pictures],
     }
 
@@ -45,7 +44,7 @@ class VideoList(QAbstractListModel):
         self._library = library
         self._background = background
         self._status = status
-        self._wanted = {"search": "", "collection": 0, "sort": "newest", "group": ""}
+        self._wanted = {"search": "", "kind": "", "sort": "newest", "group": ""}
         self._rows: list[dict] = []
         self._waiting: list[dict] | None = None  # a newer list, not shown yet
         self._question = 0  # so a slow answer can't replace a later one
@@ -74,11 +73,11 @@ class VideoList(QAbstractListModel):
     newer = Property(int, _newer, notify=newerChanged)
 
     # what the window does
-    @Slot(str, int, str)
-    @Slot(str, int, str, str)
-    def show(self, search: str, collection: int, sort: str, group: str = "") -> None:
-        """Another search, collection (0: all), order or site ("": all)."""
-        wanted = {"search": search, "collection": collection, "sort": sort if sort in SORTS else "newest", "group": group}
+    @Slot(str, str, str)
+    @Slot(str, str, str, str)
+    def show(self, search: str, kind: str, sort: str, group: str = "") -> None:
+        """Another search, kind (videos, pictures or ""), order or site ("": all)."""
+        wanted = {"search": search, "kind": kind, "sort": sort if sort in SORTS else "newest", "group": group}
         if wanted != self._wanted or not self._loaded:
             self._wanted = wanted
             self._ask(at_once=True)
@@ -106,10 +105,9 @@ class VideoList(QAbstractListModel):
         question, wanted = self._question, dict(self._wanted)
 
         def work() -> list[dict]:
-            rows = self._library.items(self._status, search=wanted["search"], collection=wanted["collection"] or None, group=wanted["group"])
-            filing = self._library.filing()
+            rows = self._library.items(self._status, search=wanted["search"], kind=wanted["kind"], group=wanted["group"])
             pictures = self._library.picture_files()
-            return [entry(row, filing.get(row["id"], []), pictures.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
+            return [entry(row, pictures.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
 
         def then(rows: list[dict]) -> None:
             if question != self._question:

@@ -459,7 +459,7 @@ def test_an_old_library_keeps_its_items_and_gets_the_new_columns(tmp_path):
     library = old_library(tmp_path / "old.db", pages(1000))
     library.file_under("facebook", "700001", "Cooking", ids(1))
     number = library.collections()[0]["id"]
-    library.name_collection(number, "Mine")
+    library._write("UPDATE collections SET label=? WHERE id=?", ("Mine", number))
     library.set_creator_url(library.items("done")[0]["id"], "https://example.com/me")
     assert library.id == "abcd1234" and library.collections()[0]["name"] == "Mine"
     assert library.items("done")[0]["creator_url"] == "https://example.com/me"
