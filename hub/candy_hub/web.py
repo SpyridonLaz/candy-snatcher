@@ -1,4 +1,4 @@
-"""The hub's local connection. Only the paired browser extension uses it; there is no web page."""
+"""The hub's local connection, for the paired browser extension and for connected AI agents. There is no web page."""
 
 from __future__ import annotations
 
@@ -14,8 +14,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
-from . import __version__, facebook, files, photos, snatch
+from . import __version__, facebook, files, photos, service, snatch
 from .access import Access
+from .agent.door import Door
+from .agent.tools import Agents
 from .library import Library
 from .link import Link
 from .worker import Worker
@@ -83,8 +85,9 @@ class Guard:
 
 def create_app(
     library: Library, worker: Worker, access: Access, show: Callable[[], None] = lambda: None, link: Link | None = None,
+    agents: Agents | None = None,
 ) -> Starlette:
-    """show: brings the window to the front. Called from the web thread."""
+    """show: brings the window to the front. Called from the web thread. agents: what AI agents can do; None: no connection for them."""
     link = link or Link(library, access)
 
     def extension_only(handler):
@@ -197,22 +200,10 @@ def create_app(
     @extension_only
     async def snatch_video(request: Request) -> Response:
         data = await read_json(request)
-        title = text(data.get("title"), 300)
-        page = data.get("page")
-        if isinstance(page, str) and (video_id := facebook.id_in(page)) and data.get("how") == "page":
-            new = library.add_item(facebook.SITE, video_id, facebook.video_url(video_id), title, True)
-            state = "added" if new else "again" if library.retry_known(facebook.SITE, video_id) else "known"
-        else:
-            try:
-                site_id, page, wanted = snatch.read(data)
-            except ValueError as error:
-                raise Refused(400, str(error)) from error
-            state = library.snatch(
-                snatch.SITE, site_id, page, title, json.dumps(wanted),
-                same=lambda old_title, old: snatch.same_video(title, wanted, old_title, json.loads(old or "{}")),
-            )
-        worker.wake()
-        return JSONResponse({"state": state})
+        try:
+            return JSONResponse({"state": service.take(library, worker, data, text(data.get("title"), 300))})
+        except ValueError as error:
+            raise Refused(400, str(error)) from error
 
     @extension_only
     async def known_site(request: Request) -> Response:
@@ -254,8 +245,14 @@ def create_app(
             "Candy Snatcher has its own window now. Open it with the candy icon near the clock.", 404
         )
 
+    for_agents, lifespan = [], None
+    if agents:
+        door = Door(agents, access)
+        for_agents, lifespan = [Route("/mcp", door)], door.lifespan
+
     return Starlette(
         routes=[
+            *for_agents,
             Route("/ext/pair", pair, methods=["POST"]),
             Route("/ext/ping", ping),
             Route("/ext/items", add_items, methods=["POST"]),
@@ -268,6 +265,7 @@ def create_app(
             Route("/ext/login", login, methods=["POST"]),
             WebSocketRoute("/ext/link", link.serve),
         ],
+        lifespan=lifespan,
         middleware=[Middleware(Guard)],
         exception_handlers={Refused: refused, 404: not_found},
     )

@@ -16,10 +16,10 @@ T.TextField {
     Accessible.name: placeholderText
     Keys.onEscapePressed: (event) => { if (text) clear(); else { focus = false; event.accepted = false } }
     background: Rectangle {
-        radius: height / 2
+        radius: Theme.round
         color: field.hovered && !field.activeFocus ? Theme.hover : Theme.raised
-        border.width: field.activeFocus ? 2 : 0
-        border.color: Theme.mainLine
+        border.width: field.activeFocus ? 2 : 1
+        border.color: field.activeFocus ? Theme.mainLine : Theme.line
         Text { x: 13; anchors.verticalCenter: parent.verticalCenter; text: "\ue721"; font.family: Theme.icons; font.pixelSize: 15; color: Theme.soft }
     }
     Label {

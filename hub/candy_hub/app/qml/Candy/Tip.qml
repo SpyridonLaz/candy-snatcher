@@ -13,5 +13,5 @@ T.ToolTip {
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     closePolicy: T.Popup.NoAutoClose
     contentItem: Label { text: tip.text; font.pixelSize: Theme.small; wrapMode: Text.NoWrap }
-    background: Rectangle { radius: 6; color: Theme.raised; border.color: Theme.line }
+    background: Rectangle { radius: Theme.round; color: Theme.raised; border.color: Theme.line }
 }

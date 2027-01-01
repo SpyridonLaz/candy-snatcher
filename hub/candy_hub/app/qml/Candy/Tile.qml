@@ -21,8 +21,7 @@ Item {
 
     Rectangle {
         id: frame
-        anchors { fill: parent; margins: 5 }
-        radius: Theme.round
+        anchors { fill: parent; margins: Theme.gap / 2 }
         color: Theme.raised
         clip: true
 
@@ -56,7 +55,7 @@ Item {
             height: words.height + 56
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.55; color: "#99000000" }
+                GradientStop { position: 0.35; color: "#99000000" }
                 GradientStop { position: 1; color: "#e6000000" }
             }
         }
@@ -65,48 +64,33 @@ Item {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.m }
             spacing: 2
             Label {
-                width: parent.width; text: tile.title; strong: true; color: Theme.glassInk; font.pixelSize: 13
+                width: parent.width; text: tile.title; strong: true; color: Theme.glassInk
                 maximumLineCount: 2; elide: Text.ElideRight
             }
             CreatorName { width: parent.width; itemId: tile.itemId; text: tile.creator; color: Theme.glassSoft; font.pixelSize: Theme.small }
         }
-        Text {
-            anchors { right: parent.right; top: parent.top; margins: Theme.s }
-            text: tile.duration ? Theme.clock(tile.duration) : ""
-            font.family: Theme.head; font.pixelSize: 13; color: Theme.glassInk
-            style: Text.Outline; styleColor: "#99000000"
+        Rectangle {
+            anchors.fill: corner; anchors.margins: -Theme.xs; anchors.leftMargin: -6; anchors.rightMargin: -6
+            visible: tile.duration > 0 || tile.pictures.length > 0
+            radius: Theme.round; color: Theme.shade
         }
-        Row {   // how many pictures
-            visible: tile.pictures.length > 0
-            anchors { right: parent.right; top: parent.top; margins: Theme.s }
+        Row {   // how long, or how many pictures
+            id: corner
+            anchors { right: parent.right; top: parent.top; topMargin: 10; rightMargin: 12 }
             spacing: 4
-            component Mark: Text { color: Theme.glassInk; font.pixelSize: 13; style: Text.Outline; styleColor: "#99000000"; anchors.verticalCenter: parent.verticalCenter }
-            Mark { text: "\ue91b"; font.family: Theme.icons }
+            component Mark: Text { color: Theme.glassInk; font.pixelSize: Theme.normal; anchors.verticalCenter: parent.verticalCenter }
+            Mark { visible: !tile.pictures.length; text: tile.duration ? Theme.clock(tile.duration) : ""; font.family: Theme.head }
+            Mark { visible: tile.pictures.length > 0; text: "\ue91b"; font.family: Theme.icons }
             Mark { visible: tile.pictures.length > 1; text: tile.pictures.length; font.family: Theme.head }
         }
     }
-    // Rounded corners: clip only cuts straight, so the corners are painted over.
-    Canvas {
-        id: corners
+    Rectangle {   // a dark line beside the light one, so it shows on any picture
         anchors.fill: frame
-        property color back: Theme.back
-        onBackChanged: requestPaint()
-        onPaint: {
-            const c = getContext("2d"), r = Theme.round, w = width, h = height
-            c.reset(); c.fillStyle = back
-            for (const [x, y, sx, sy] of [[0, 0, 1, 1], [w, 0, -1, 1], [0, h, 1, -1], [w, h, -1, -1]]) {
-                c.beginPath(); c.moveTo(x, y); c.lineTo(x + sx * r, y)
-                c.quadraticCurveTo(x, y, x, y + sy * r); c.closePath(); c.fill()
-            }
-        }
-    }
-    Rectangle {
-        anchors { fill: parent; margins: 2 }
-        radius: Theme.round + 3
         color: "transparent"
         visible: pointer.hovered || tile.current
-        border.width: 3
-        border.color: tile.current ? Theme.mainLine : Theme.soft
+        border.width: 5
+        border.color: Theme.shade
+        Rectangle { anchors.fill: parent; color: "transparent"; border.width: 3; border.color: tile.current ? Theme.main : Theme.glassInk }
     }
     Timer { id: preview; property bool ready: false; interval: 450; running: pointer.hovered && !tile.still; onTriggered: ready = true }
     HoverHandler { id: pointer; cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (!hovered) preview.ready = false }

@@ -1,4 +1,4 @@
-"""Starts the hub: downloads, the connection for the extension, and the window."""
+"""Starts the hub: downloads, the connection for the extension and for agents, and the window."""
 
 from __future__ import annotations
 
@@ -73,18 +73,19 @@ def main() -> None:
     access = Access(library)
     link = Link(library, access)
     worker.ask_login = lambda site: link.send("login", site=site)
+    hub = Hub(library, worker, access, link)
     window = None
     if not options.headless:
         try:
             from .app import desktop
 
-            window = desktop.Desktop(Hub(library, worker, access, link))
+            window = desktop.Desktop(hub)
         except Exception:
             log.exception("The window could not be opened, so the hub stops")
             library.close()
             logging.shutdown()
             os._exit(1)
-    app = create_app(library, worker, access, window.ring if window else lambda: None, link)
+    app = create_app(library, worker, access, window.ring if window else lambda: None, link, hub.agents)
     # log_config=None: under pythonw there is no console for uvicorn's own loggers.
     server = uvicorn.Server(
         uvicorn.Config(

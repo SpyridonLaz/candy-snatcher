@@ -30,12 +30,13 @@ T.Button {
         }
     }
     background: Rectangle {
-        radius: height / 2
+        radius: Theme.round
         color: button.main ? (button.hovered ? Theme.mainHover : Theme.main)
              : button.hovered ? Theme.fillHover : button.quiet ? "transparent" : Theme.fill
-        border.width: button.visualFocus ? 2 : 0
-        border.color: button.main ? Theme.text : Theme.mainLine
+        border.width: button.visualFocus && !button.main ? 2 : 0
+        border.color: Theme.mainLine
         Behavior on color { ColorAnimation { duration: Theme.quick } }
+        Rectangle { anchors { fill: parent; margins: 3 } visible: button.main && button.visualFocus; color: "transparent"; border.width: 2; border.color: Theme.mainInk }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
 }

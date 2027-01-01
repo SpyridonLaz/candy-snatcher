@@ -1,6 +1,7 @@
 module Candy
 singleton Theme 1.0 Theme.qml
 Main 1.0 Main.qml
+ApprovalCard 1.0 ApprovalCard.qml
 Sidebar 1.0 Sidebar.qml
 Library 1.0 Library.qml
 Tile 1.0 Tile.qml

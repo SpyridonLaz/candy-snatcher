@@ -20,11 +20,27 @@ Window {
         else if (before === Window.Maximized) showMaximized()
         else showNormal()
     }
+    property int wantedVideo: 0         // an agent asked for it; it plays as soon as the list has it
     function go(where, which, group) {
+        wantedVideo = 0
+        library.pick([], "")
         site = group || ""
         kind = which || ""
         place = where
         if (where === "library") library.focusGrid()
+    }
+
+    function present(view) {
+        player.hide()
+        go("library", view.kind, view.site)
+        library.pick(view.ids, view.heading)
+        library.search(view.words)
+        videos.refresh(true)         // with what was saved since
+    }
+    function play(itemId) {
+        if (videos.indexOf(itemId) >= 0) { player.show(itemId); return }
+        present({ ids: [], words: "", site: "", kind: "", heading: "" })
+        wantedVideo = itemId
     }
 
     onVisibleChanged: {
@@ -47,7 +63,7 @@ Window {
     Sidebar {
         id: sidebar
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        width: 252
+        width: 224
         enabled: !player.visible     // clicks go through to what lies behind
         place: window.place
         kind: window.kind
@@ -66,6 +82,7 @@ Window {
             quiet: player.visible
             onOpened: (itemId) => player.show(itemId)
             onNeedsFolder: window.go("settings")
+            onEverythingWanted: window.go("library")
         }
         Downloads { anchors.fill: parent; visible: window.place === "downloads"; onSettingsWanted: { window.go("settings"); settings.showPrograms() } }
         Preferences { id: settings; anchors.fill: parent; visible: window.place === "settings" }
@@ -77,14 +94,24 @@ Window {
         onFullWanted: (wanted) => window.setFull(wanted)
         onClosed: (itemId) => { window.setFull(false); library.reveal(itemId) }
     }
+    ApprovalCard { anchors { right: parent.right; bottom: parent.bottom; margins: Theme.xl; bottomMargin: Theme.xl + (player.visible ? player.controls : 0) } }
     Toast { id: toast }
 
     Connections {
         target: hub
         function onSaid(text, bad) { toast.say(text, bad) }
+        function onViewWanted(view) { window.present(view) }
+        function onPlayWanted(itemId) { window.play(itemId) }
         function onLibraryChanged() {
             videos.refresh(library.atTop && !player.visible)
             queued.refresh(true); failed.refresh(true); unsupported.refresh(true); skipped.refresh(true)
+        }
+    }
+    Connections {
+        target: videos
+        function onCountChanged() {
+            const itemId = window.wantedVideo
+            if (itemId && videos.indexOf(itemId) >= 0) { window.wantedVideo = 0; player.show(itemId) }
         }
     }
     Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.kind, window.site); library.focusSearch() } }

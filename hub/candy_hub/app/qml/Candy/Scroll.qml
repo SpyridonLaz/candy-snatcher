@@ -10,7 +10,7 @@ T.ScrollBar {
     visible: size < 1
     contentItem: Rectangle {
         implicitWidth: 8
-        radius: 4
+        radius: Theme.round
         color: bar.pressed || bar.hovered ? Theme.soft : Theme.line
         Behavior on color { ColorAnimation { duration: Theme.quick } }
     }

@@ -292,3 +292,119 @@ for (const [kind, url] of [["hls", "https://x.doubleclick.net/a.m3u8"], ["file",
     assert.equal(taken([stream(url, { kind, bytes: 9e6 })], { [url]: list() }), "");
   });
 }
+
+// An ad from a server nobody knows plays in the main player while the real stream waits.
+const FILM = `${CDN}/film.m3u8`;
+const REASON = "probably an ad before the video";
+const early = (more = {}) => video({ index: 0, seconds: 20, playing: true, source: "https://media.unknown.example/spot.mp4", ...more });
+const waiting = ({ seconds = 20, long = {}, url = FILM, player = {}, said = 0, known = "" } = {}) => rank({
+  frames: [frame([early({ seconds, ...player })], { about: { title: "The film", seconds: said, address: PAGE } })],
+  seen: [stream(url)], lists: { [url]: list({ seconds: 1200, ...long }) }, known });
+const doubted = (found) => found.find((item) => item.index === 0).why.includes(REASON);
+
+for (const master of [true, false]) {
+  test(`the waiting ${master ? "main " : ""}long stream beats an ad from an unknown server when the page gives no length`, () => {
+    const found = waiting({ long: { master } });
+    assert.deepEqual([found[0].url, found[0].how, found[1].why[0], found[1].ad], [FILM, "stream", REASON, false]);
+    assert.ok(found[1].score < 0);
+  });
+}
+
+test("the waiting long stream beats the ad also when the page states the film's length", () => {
+  const found = waiting({ said: 1200 });
+  assert.deepEqual([found[0].url, doubted(found)], [FILM, true]);
+});
+
+test("on a known site the page address goes to the long stream, not to the ad", () => {
+  const found = waiting({ known: "vimeo" });
+  assert.deepEqual([found[0].index, found[0].how, found[0].url], [-1, "page", PAGE]);
+  assert.deepEqual([found[1].how, found[1].url], ["file", "https://media.unknown.example/spot.mp4"]);
+});
+
+test("a hidden player that plays the ad's stream is ranked below the waiting long stream", () => {
+  const spot = `${CDN}/spot.m3u8`;
+  const found = rank({ frames: [frame([early({ source: "blob:x" })])], seen: [stream(spot), stream(FILM)],
+    lists: { [spot]: list({ seconds: 20 }), [FILM]: list({ seconds: 1200 }) } });
+  assert.deepEqual([found[0].url, found[1].url, doubted(found)], [FILM, spot, true]);
+});
+
+// An embedded player fills its frame; 33 to 59 s has no "as short as an ad" penalty.
+for (const seconds of [45, 59]) {
+  test(`a ${seconds} s ad in a hidden player that fills its iframe is ranked below the waiting long stream`, () => {
+    const url = "https://player.example.org/e/1", spot = `${CDN}/spot.m3u8`;
+    const found = rank({ frames: [frame(), child(3, url, [early({ seconds, source: "blob:x" })])],
+      seen: [stream(spot, { frameId: 3 }), stream(FILM, { frameId: 3 })],
+      lists: { [spot]: list({ seconds }), [FILM]: list({ seconds: 1200 }) } });
+    assert.equal(found[0].url, FILM);
+  });
+}
+
+test("a short clip whose length matches the page is not doubted", () => {
+  for (const said of [20, 23]) assert.equal(doubted(waiting({ said })), false, String(said));
+});
+
+test("a short clip just outside the page's length is doubted", () => {
+  assert.equal(doubted(waiting({ said: 24 })), true);
+});
+
+test("a player of 59 s is doubted, one of 60 s is not", () => {
+  assert.equal(doubted(waiting({ seconds: 59 })), true);
+  assert.equal(doubted(waiting({ seconds: 60 })), false);
+});
+
+test("the waiting stream must be at least three times as long as the clip", () => {
+  assert.equal(doubted(waiting({ seconds: 30, long: { seconds: 90 } })), true);
+  assert.equal(doubted(waiting({ seconds: 30, long: { seconds: 89.9 } })), false);
+});
+
+test("the waiting stream must be at least 60 s long", () => {
+  assert.equal(doubted(waiting({ seconds: 19, long: { seconds: 60 } })), true);
+  assert.equal(doubted(waiting({ seconds: 19, long: { seconds: 59.9 } })), false);
+});
+
+test("a very long waiting stream counts", () => {
+  assert.equal(doubted(waiting({ long: { seconds: 1e9 } })), true);
+});
+
+for (const [name, options] of [["live", { long: { live: true } }], ["of unknown length", { long: { seconds: 0 } }],
+  ["from an ad server", { url: "https://x.doubleclick.net/a.m3u8" }], ["on an ad path", { url: `${CDN}/ads/a.m3u8` }]]) {
+  test(`a waiting stream that is ${name} does not make the clip doubtful`, () => {
+    assert.equal(doubted(waiting(options)), false);
+  });
+}
+
+for (const seconds of [0, -1]) {
+  test(`a player with ${seconds ? "a live" : "no"} length is not doubted`, () => {
+    assert.equal(doubted(waiting({ seconds })), false);
+  });
+}
+
+test("a short clip with no long stream is not doubted", () => {
+  const [item] = rank({ frames: [frame([early()])] });
+  assert.equal(item.why.includes(REASON), false);
+  assert.ok(item.score > 0);
+});
+
+test("a long stream loaded only by another frame does not make the clip doubtful", () => {
+  const found = rank({ frames: [frame([early()]), child(3, "https://player.example.org/e/1", [])],
+    seen: [stream(FILM, { frameId: 3 })], lists: { [FILM]: list({ seconds: 1200 }) } });
+  assert.equal(doubted(found), false);
+  assert.equal(found[0].index, 0);
+});
+
+test("a long stream that a player already uses does not make another clip doubtful", () => {
+  const found = rank({ frames: [frame([early(), video({ index: 1, seconds: 1200, source: "blob:x" })])],
+    seen: [stream(FILM)], lists: { [FILM]: list({ seconds: 1200 }) } });
+  assert.equal(found.find((item) => item.index === 1).url, FILM);
+  assert.equal(doubted(found), false);
+});
+
+test("a player that already uses the long stream is not doubted", () => {
+  assert.equal(doubted(waiting({ player: { source: FILM } })), false);
+});
+
+test("a player already known as an ad gets no second penalty", () => {
+  const found = waiting({ player: { marked: true } });
+  const item = found.find((one) => one.index === 0);
+  assert.deepEqual([item.ad, item.why.includes(REASON)], [true, false]);
+});

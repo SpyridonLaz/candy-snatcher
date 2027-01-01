@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 
-// A round button with only an icon. `text` is its name: the tooltip, and what a screen reader says.
+// A button with only an icon. `text` is its name: the tooltip, and what a screen reader says.
 T.AbstractButton {
     id: button
     property string glyph
@@ -29,12 +29,13 @@ T.AbstractButton {
                            : button.onVideo ? Theme.glassInk : Theme.text
     }
     background: Rectangle {
-        radius: height / 2
+        radius: Theme.round
         color: button.main ? (button.hovered ? Theme.mainHover : Theme.main)
              : button.hovered ? (button.onVideo ? Theme.glassHover : Theme.hover) : "transparent"
-        border.width: button.visualFocus ? 2 : 0
-        border.color: button.onVideo || button.main ? Theme.glassInk : Theme.mainLine
+        border.width: button.visualFocus && !button.main ? 2 : 0
+        border.color: button.onVideo ? Theme.glassInk : Theme.mainLine
         Behavior on color { ColorAnimation { duration: Theme.quick } }
+        Rectangle { anchors { fill: parent; margins: 3 } visible: button.main && button.visualFocus; color: "transparent"; border.width: 2; border.color: Theme.mainInk }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
     Tip { visible: button.hovered && !button.pressed && !button.busy; text: button.keys ? `${button.text} (${button.keys})` : button.text }

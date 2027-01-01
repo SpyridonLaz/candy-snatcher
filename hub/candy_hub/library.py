@@ -24,6 +24,20 @@ CREATE TABLE IF NOT EXISTS clients (
     token_hash TEXT NOT NULL UNIQUE,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS agents (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,  -- a new agent never gets the number of a removed one
+    name       TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL,
+    used_at    REAL
+);
+CREATE TABLE IF NOT EXISTS agent_log (
+    id      INTEGER PRIMARY KEY,
+    at      REAL NOT NULL,
+    agent   TEXT NOT NULL,
+    what    TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS items (
     id          INTEGER PRIMARY KEY,
     site        TEXT NOT NULL,
@@ -85,12 +99,24 @@ SAVED = "COALESCE(saved_order, added_at)"
 SITE_OF = "CASE WHEN items.site='web' AND json_valid(request) THEN COALESCE(json_extract(request, '$.site'), 'web') ELSE items.site END"
 SITE_NAMES = {"facebook": "Facebook", "web": "Other sites"}
 SHOWN = "COALESCE(NULLIF(collections.label, ''), collections.name)"
+AGENT_LOG_KEPT = 1000  # actions
 
 
 def plain(text: str) -> str:
     """For searching: no accents and no capitals, also in Greek."""
     letters = unicodedata.normalize("NFD", text or "")
     return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
+
+
+# The ways to sort saved items. They take the rows as Library.items gives them: newest save first.
+SORTS: dict[str, Callable[[list[dict]], list[dict]]] = {
+    "newest": lambda rows: rows,
+    "oldest": lambda rows: rows[::-1],
+    "longest": lambda rows: sorted(rows, key=lambda row: -(row["duration"] or 0)),
+    "shortest": lambda rows: sorted(rows, key=lambda row: row["duration"] or float("inf")),
+    "title": lambda rows: sorted(rows, key=lambda row: plain(row["title"])),
+    "creator": lambda rows: sorted(rows, key=lambda row: (plain(row["creator"]), plain(row["title"]))),
+}
 
 
 def _longest_falling(names: list[str], values: dict[str, float]) -> set[str]:
@@ -209,6 +235,41 @@ class Library:
 
     def remove_client(self, client_id: int) -> bool:
         return self._write("DELETE FROM clients WHERE id=?", (client_id,)).rowcount > 0
+
+    # AI agents. Their keys are apart from the browsers' on purpose: one never opens the other's door.
+    def add_agent(self, name: str, token_hash: str) -> int:
+        """An earlier key of that name that was never used is replaced."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM agents WHERE name=? AND used_at IS NULL", (name,))
+            return self._db.execute(
+                "INSERT INTO agents (name, token_hash, created_at) VALUES (?, ?, ?)", (name, token_hash, time.time())
+            ).lastrowid
+
+    def agents(self) -> list[dict]:
+        return self._rows("SELECT id, name, created_at, used_at FROM agents ORDER BY id")
+
+    def agent_with(self, token_hash: str) -> dict | None:
+        """Also remembers when it was last here, to the minute."""
+        rows = self._rows("SELECT id, name, used_at FROM agents WHERE token_hash=?", (token_hash,))
+        if not rows:
+            return None
+        now = time.time()
+        if not 0 <= now - (rows[0]["used_at"] or 0) < 60:
+            self._write("UPDATE agents SET used_at=? WHERE id=?", (now, rows[0]["id"]))
+        return {"id": rows[0]["id"], "name": rows[0]["name"]}
+
+    def remove_agent(self, agent_id: int) -> bool:
+        return self._write("DELETE FROM agents WHERE id=?", (agent_id,)).rowcount > 0
+
+    def log_agent(self, agent: str, what: str, outcome: str) -> None:
+        with self._lock, self._db:
+            last = self._db.execute(
+                "INSERT INTO agent_log (at, agent, what, outcome) VALUES (?, ?, ?, ?)", (time.time(), agent, what, outcome)
+            ).lastrowid
+            self._db.execute("DELETE FROM agent_log WHERE id<=?", (last - AGENT_LOG_KEPT,))
+
+    def agent_log(self, most: int = 10) -> list[dict]:
+        return self._rows("SELECT at, agent, what, outcome FROM agent_log ORDER BY id DESC LIMIT ?", (most,))
 
     # items
     def add_item(self, site: str, site_id: str, source_url: str, title: str, supported: bool) -> bool:
@@ -518,7 +579,7 @@ class Library:
         return f"{row['n']}:{row['added']}:{row['finished']}:{row['skipped']}:{filed}:{order}:{names}"
 
     def copy_to(self, path: Path) -> None:
-        """A copy of the items only: no settings and no paired browsers."""
+        """A copy of the items only: no settings, no paired browsers and nothing about agents."""
         path.unlink(missing_ok=True)
         copy = sqlite3.connect(path)
         try:
@@ -526,6 +587,8 @@ class Library:
                 self._db.backup(copy)
             with copy:
                 copy.execute("DELETE FROM clients")
+                copy.execute("DELETE FROM agents")
+                copy.execute("DELETE FROM agent_log")
                 copy.execute("DELETE FROM settings")
             copy.execute("PRAGMA journal_mode=DELETE")
             copy.execute("VACUUM")
@@ -536,8 +599,9 @@ class Library:
         rows = self._rows("SELECT * FROM items WHERE id=?", (item_id,))
         return rows[0] if rows else None
 
-    def items(self, status: str, *, search: str = "", collection: int | None = None, group: str = "", kind: str = "") -> list[dict]:
-        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator. kind: videos, pictures or "" for both."""
+    def items(self, status: str, *, search: str = "", collection: int | None = None, group: str = "", kind: str = "",
+              ids: list[int] | None = None) -> list[dict]:
+        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator. kind: videos, pictures or "" for both. ids: only these."""
         sql, args = ("SELECT * FROM items WHERE skipped", []) if status == "skipped" else ("SELECT * FROM items WHERE status=? AND NOT skipped", [status])
         for word in plain(search).split():
             sql += " AND instr(plain(title || ' ' || creator), ?) > 0"
@@ -550,6 +614,9 @@ class Library:
         if group:
             sql += f" AND {SITE_OF}=?"
             args.append(group)
+        if ids is not None:
+            sql += " AND id IN (SELECT value FROM json_each(?))"
+            args.append(json.dumps(ids))
         order = {"done": f"{SAVED} DESC, id DESC", "failed": "finished_at DESC, id DESC", "skipped": "finished_at DESC, id DESC"}.get(status, "next_try_at>0, id")  # as the queue goes
         return self._rows(f"{sql} ORDER BY {order}", tuple(args))
 

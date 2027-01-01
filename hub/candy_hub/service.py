@@ -8,10 +8,28 @@ from pathlib import Path
 
 from . import autostart, burrow, downloader, extension_folder, facebook, files, snatch
 from .access import Access
+from .agent.tools import Agents
 from .library import Library
 from .link import Link
 from .tools import Tools
 from .worker import Worker
+
+
+def take(library: Library, worker: Worker, data: dict, title: str = "") -> str:
+    """Queues a video from a page: "added", "again" or "known", as in Library.snatch. data: see snatch.read.
+    Raises ValueError with a reason for the user."""
+    page = data.get("page")
+    if isinstance(page, str) and (video_id := facebook.id_in(page)) and data.get("how") == "page":
+        new = library.add_item(facebook.SITE, video_id, facebook.video_url(video_id), title, True)
+        state = "added" if new else "again" if library.retry_known(facebook.SITE, video_id) else "known"
+    else:
+        site_id, page, wanted = snatch.read(data)
+        state = library.snatch(
+            snatch.SITE, site_id, page, title, json.dumps(wanted),
+            same=lambda old_title, old: snatch.same_video(title, wanted, old_title, json.loads(old or "{}")),
+        )
+    worker.wake()
+    return state
 
 
 class Hub:
@@ -23,6 +41,7 @@ class Hub:
         self.link.newest_version = lambda: extension_folder.version(extension_folder.folder())
         self._backup = burrow.BackupStatus()
         self.tools = Tools(on_installed=lambda: worker.wake())
+        self.agents = Agents(self)
 
     def state(self) -> dict:
         archive = self.library.get("archive_dir")
@@ -48,6 +67,7 @@ class Hub:
             "autostart": autostart.enabled(),
             "backup_reported": reported,
             "tools": self.tools.state(),
+            "agents": self.agents.state(),
             "report": json.loads(self.library.get("report", "null")),
             "version": self.library.version(),
         }
@@ -99,6 +119,10 @@ class Hub:
         self.library.set("archive_dir", str(path))
         self.worker.wake()
         return path
+
+    def add_link(self, link: str) -> str:
+        """The address of a page with a video that yt-dlp can fetch by itself."""
+        return take(self.library, self.worker, {"how": "page", "page": link, "url": link})
 
     def retry(self, item_ids: list[int]) -> int:
         count = sum(self.library.retry(item_id) for item_id in item_ids)

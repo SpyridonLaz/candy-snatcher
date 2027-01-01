@@ -14,7 +14,7 @@ T.AbstractButton {
     property int inset: 0
     signal foldWanted(bool wanted)
     signal renameWanted()
-    implicitHeight: 38
+    implicitHeight: Theme.control
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     checkable: false
@@ -55,7 +55,7 @@ T.AbstractButton {
             anchors { right: parent.right; rightMargin: Theme.m; baseline: name.baseline }
             visible: place.count > 0 && !pencil.visible
             text: place.count; textFormat: Text.PlainText
-            font.family: Theme.head; font.pixelSize: 13; color: place.alert ? Theme.bad : Theme.soft
+            font.family: Theme.head; font.pixelSize: Theme.normal; color: place.alert ? Theme.bad : Theme.soft
         }
         IconButton {
             id: pencil
@@ -72,6 +72,7 @@ T.AbstractButton {
         border.width: place.visualFocus ? 2 : 0
         border.color: Theme.mainLine
         Behavior on color { ColorAnimation { duration: Theme.quick } }
+        Rectangle { visible: place.checked; width: 3; height: parent.height; color: Theme.text }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
     TapHandler { acceptedButtons: Qt.RightButton; enabled: place.editable; onTapped: place.renameWanted() }

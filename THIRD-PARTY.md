@@ -12,6 +12,16 @@
 | Starlette, Uvicorn, websockets | BSD 3-Clause | https://github.com/encode, https://github.com/python-websockets/websockets |
 | Click, idna | BSD 3-Clause | https://github.com/pallets/click, https://github.com/kjd/idna |
 | AnyIO, h11, urllib3, charset-normalizer, Brotli, setuptools | MIT | https://github.com/agronholm/anyio, https://github.com/python-hyper/h11, https://github.com/urllib3/urllib3, https://github.com/jawah/charset_normalizer, https://github.com/google/brotli, https://github.com/pypa/setuptools |
+| MCP Python SDK (mcp, mcp-types) | MIT | https://github.com/modelcontextprotocol/python-sdk |
+| Pydantic (with pydantic-core), annotated-types, typing-inspection | MIT | https://github.com/pydantic, https://github.com/annotated-types/annotated-types |
+| attrs, jsonschema (with its specifications), referencing, rpds-py | MIT | https://github.com/python-attrs/attrs, https://github.com/python-jsonschema, https://github.com/crate-py/rpds |
+| PyJWT, truststore | MIT | https://github.com/jpadilla/pyjwt, https://github.com/sethmlarson/truststore |
+| cryptography | Apache 2.0 or BSD 3-Clause | https://github.com/pyca/cryptography |
+| cffi | MIT-0 | https://github.com/python-cffi/cffi |
+| pycparser, sse-starlette | BSD 3-Clause | https://github.com/eliben/pycparser, https://github.com/sysid/sse-starlette |
+| httpx2, httpcore2 | BSD 3-Clause (httpx2 also MIT) | https://github.com/pydantic/httpx2 |
+| OpenTelemetry API (only its interface; nothing is sent), python-multipart | Apache 2.0 | https://github.com/open-telemetry/opentelemetry-python, https://github.com/Kludex/python-multipart |
+| pywin32 | PSF | https://github.com/mhammond/pywin32 |
 | Requests | Apache 2.0 | https://github.com/psf/requests |
 | certifi | MPL 2.0 | https://github.com/certifi/python-certifi |
 | PyCryptodomex | BSD 2-Clause and public domain | https://github.com/Legrandin/pycryptodome |

@@ -25,17 +25,18 @@ Rectangle {
     }
     readonly property var counts: hub.state.counts
     color: Theme.side
+    Rectangle { anchors { right: parent.right; top: parent.top; bottom: parent.bottom } width: 1; color: Theme.line }
 
     ColumnLayout {
         anchors { fill: parent; margins: Theme.m }
-        spacing: 2
+        spacing: 0
 
         Row {
             spacing: Theme.s
             Layout.margins: Theme.s
             Layout.bottomMargin: Theme.l
             Image { source: "candy.svg"; sourceSize: Qt.size(60, 60); width: 30; height: 30; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: "Candy Snatcher"; font.family: Theme.head; font.pixelSize: 19; color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: "CANDY SNATCHER"; Accessible.name: "Candy Snatcher"; font: Theme.display(Theme.large); color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
         NavItem {
             Layout.fillWidth: true
@@ -49,7 +50,7 @@ Rectangle {
             Layout.fillHeight: true
             Layout.topMargin: Theme.m
             clip: true
-            spacing: 2
+            spacing: 0
             boundsBehavior: Flickable.StopAtBounds
             T.ScrollBar.vertical: Scroll { id: bar }
             model: sidebar.rows

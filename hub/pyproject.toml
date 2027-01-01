@@ -4,6 +4,7 @@ dynamic = ["version"]
 description = "Candy Snatcher hub: downloads saved videos into a local archive"
 requires-python = ">=3.11"
 dependencies = [
+    "mcp>=2.4",
     "pyside6-addons>=6.12",  # video playback
     "pyside6-essentials>=6.12",
     "starlette>=0.40",

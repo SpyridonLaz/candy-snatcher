@@ -9,8 +9,9 @@ Item {
     property string code: ""
     property int secondsLeft: 0
     property int clientsBefore: 0
+    property string agentHow: ""     // what to do with the setup that was just copied
 
-    onVisibleChanged: if (visible) hub.checkTools(); else code = ""
+    onVisibleChanged: if (visible) hub.checkTools(); else { code = ""; agentHow = ""; agents.adding = false }
     onNowChanged: if (code && now.clients.length > clientsBefore) { code = ""; hub.said("The browser is paired", false) }
     Timer {
         interval: 1000; repeat: true; running: page.code !== ""
@@ -32,7 +33,7 @@ Item {
             x: Theme.xl; y: Theme.xl
             width: Math.min(760, scroller.width - 2 * Theme.xl)
             spacing: Theme.m
-            Text { text: "Settings"; font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text; Layout.preferredHeight: Theme.control }
+            Text { text: "SETTINGS"; Accessible.name: "Settings"; font: Theme.display(Theme.title); color: Theme.text; Layout.preferredHeight: Theme.control }
 
             Section {
                 title: "Video folder"
@@ -62,7 +63,7 @@ Item {
                             visible: steps.open
                             Layout.fillWidth: true
                             spacing: Theme.m
-                            Rectangle { width: 26; height: 26; radius: 13; color: Theme.fill; Text { anchors.centerIn: parent; text: number; font.family: Theme.head; font.pixelSize: 14; color: Theme.text } }
+                            Rectangle { width: 26; height: 26; radius: Theme.round; color: Theme.fill; Text { anchors.centerIn: parent; text: number; font.family: Theme.head; font.pixelSize: Theme.normal; color: Theme.text } }
                             Label { Layout.fillWidth: true; text: words }
                             RowLayout { id: end; spacing: Theme.s }
                         }
@@ -83,12 +84,12 @@ Item {
                         visible: page.code !== ""
                         Layout.fillWidth: true
                         implicitHeight: codeRow.implicitHeight + 2 * Theme.l
-                        radius: Theme.round; color: Theme.back
+                        radius: Theme.round; color: Theme.raised
                         ColumnLayout {
                             id: codeRow
                             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Theme.l }
                             Label { Layout.fillWidth: true; text: "Click the Candy Snatcher icon in your browser and type this code:" }
-                            Text { text: page.code.replace(/(\d{3})(\d{3})/, "$1 $2"); font.family: Theme.head; font.pixelSize: 44; font.letterSpacing: 4; color: Theme.mainLine }
+                            Text { text: page.code.replace(/(\d{3})(\d{3})/, "$1 $2"); font.family: Theme.head; font.pixelSize: Theme.code; font.letterSpacing: 4; color: Theme.mainLine }
                             Label { text: `Works once, for ${Theme.clock(page.secondsLeft)}`; soft: true }
                         }
                     },
@@ -98,6 +99,52 @@ Item {
                             required property var modelData
                             Label { Layout.fillWidth: true; text: `${parent.modelData.name}, ${parent.modelData.here ? "connected now" : "not open right now"}` }
                             Press { text: "Disconnect"; quiet: true; onClicked: hub.removeClient(parent.modelData.id) }
+                        }
+                    }
+                ]
+            }
+            Section {
+                id: agents
+                property bool adding: false
+                readonly property var all: page.now.agents
+                title: "AI agents"
+                note: "Lets an AI agent on this PC, such as Claude Code, search your library and run your downloads. None is connected until you do it here.\n"
+                    + "It can read titles, creators, sites and download problems, and the link of a page when it asks for one. What it reads goes to the company behind it, which may keep and review it. "
+                    + "It never gets your videos, pictures, logins or folders.\n"
+                    + "Skipping, adding links, and more than 10 changes an hour wait for your Allow in this window."
+                Press { visible: !agents.adding; text: "Connect an agent"; onClicked: { page.agentHow = ""; agents.adding = true } }
+                below: [
+                    Flow {
+                        visible: agents.adding
+                        Layout.fillWidth: true
+                        spacing: Theme.s
+                        Repeater {
+                            model: [["claude", "Claude Code"], ["codex", "Codex"], ["other", "Another agent"]]
+                            Press { required property var modelData; glyph: "\ue8c8"; text: modelData[1]; onClicked: { page.agentHow = hub.connectAgent(modelData[0]); agents.adding = false } }
+                        }
+                        Press { text: "Cancel"; quiet: true; onClicked: agents.adding = false }
+                    },
+                    Label { visible: agents.adding; Layout.fillWidth: true; soft: true; text: "Choose yours. This copies its setup, with a key of its own." },
+                    Label { visible: page.agentHow !== ""; Layout.fillWidth: true; text: `The setup is copied. ${page.agentHow} It holds a key, so don't share it.` },
+                    Repeater {
+                        model: agents.all.connected.length
+                        RowLayout {
+                            required property int index
+                            readonly property var one: agents.all.connected[index] ?? ({})
+                            Label { Layout.fillWidth: true; text: `${parent.one.name}, ${parent.one.used_at ? `last here ${Theme.when(parent.one.used_at)}` : "not used yet"}` }
+                            Press { text: "Disconnect"; quiet: true; Accessible.name: `Disconnect ${parent.one.name}`; onClicked: hub.disconnectAgent(parent.one.id) }
+                        }
+                    },
+                    Label { visible: agents.all.log.length > 0; text: "What agents did last"; strong: true; Layout.topMargin: Theme.s },
+                    Repeater {
+                        model: agents.all.log.length
+                        Label {
+                            required property int index
+                            readonly property var one: agents.all.log[index] ?? ({})
+                            readonly property string end: ({ asked: "asked you", allowed: "you allowed it", refused: "you said no", failed: "did not work" })[one.outcome] ?? ""
+                            Layout.fillWidth: true
+                            soft: true; font.pixelSize: Theme.small
+                            text: `${Theme.when(one.at)}, ${one.agent}: ${one.what}${end ? ` (${end})` : ""}`
                         }
                     }
                 ]

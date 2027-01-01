@@ -19,12 +19,11 @@ T.Slider {
             id: groove
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
-            height: control.lively ? 7 : 4
-            radius: height / 2
+            height: control.lively ? 7 : Theme.bar
             color: control.onVideo ? "#55ffffff" : Theme.line
             Behavior on height { NumberAnimation { duration: Theme.quick } }
             Rectangle {
-                height: parent.height; radius: parent.radius
+                height: parent.height
                 width: Math.max(height, control.visualPosition * parent.width)
                 visible: control.visualPosition > 0
                 color: control.onVideo ? Theme.main : Theme.mainLine
@@ -34,7 +33,7 @@ T.Slider {
     handle: Rectangle {
         x: control.visualPosition * (control.width - width)
         anchors.verticalCenter: parent.verticalCenter
-        width: 16; height: 16; radius: 8
+        width: 6; height: 18; radius: 1
         color: control.onVideo ? Theme.main : Theme.mainLine
         border.width: control.visualFocus ? 2 : 0
         border.color: control.onVideo ? Theme.glassInk : Theme.text
@@ -47,13 +46,13 @@ T.Slider {
         readonly property real share: Math.min(1, Math.max(0, pointer.point.position.x / control.width))
         x: Math.min(control.width - width, Math.max(0, pointer.point.position.x - width / 2))
         y: -height - 2
-        width: bubbleText.implicitWidth + Theme.l; height: 24; radius: 12
+        width: bubbleText.implicitWidth + Theme.l; height: 24; radius: Theme.round
         color: Theme.glass
         Text {
             id: bubbleText
             anchors.centerIn: parent
             text: parent.visible ? control.bubble(control.from + parent.share * (control.to - control.from)) : ""
-            color: Theme.glassInk; font.family: Theme.head; font.pixelSize: 13
+            color: Theme.glassInk; font.family: Theme.head; font.pixelSize: Theme.normal
         }
     }
 }

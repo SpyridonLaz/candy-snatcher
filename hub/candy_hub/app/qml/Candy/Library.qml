@@ -6,6 +6,8 @@ Item {
     id: library
     property string kind: ""         // videos, pictures or both
     property string site: ""         // all videos of one site
+    property var picked: []          // only these, chosen by an agent
+    property string heading: ""      // above what was picked
     property real tile: 200          // wanted width of a picture
     property string sort: "newest"
     property bool quiet: false       // something is in front of it
@@ -13,21 +15,29 @@ Item {
     readonly property var group: Array.from(hub.groups).find((one) => one.site === site)
     signal opened(int itemId)
     signal needsFolder()
+    signal everythingWanted()
 
     readonly property var orders: [
         ["newest", "Newest saved"], ["oldest", "Oldest saved"], ["longest", "Longest first"],
         ["shortest", "Shortest first"], ["title", "By title"], ["creator", "By creator"]
     ]
-    function ask() { videos.show(search.text, kind, sort, site) }
-    function focusSearch() { search.forceActiveFocus(); search.selectAll() }
+    function ask() { videos.show(words.text, kind, sort, site, picked) }
+    function pick(ids, name) {
+        heading = name
+        if (!ids.length && !picked.length) return
+        picked = ids
+        words.clear(); ask(); grid.positionViewAtBeginning()
+    }
+    function search(text) { words.text = text }
+    function focusSearch() { words.forceActiveFocus(); words.selectAll() }
     function focusGrid() { grid.forceActiveFocus() }
     function reveal(itemId) {
         const n = videos.indexOf(itemId)
         if (n >= 0) { grid.currentIndex = n; grid.positionViewAtIndex(n, GridView.Contain) }
         focusGrid()
     }
-    onKindChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
-    onSiteChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
+    onKindChanged: { words.clear(); ask(); grid.positionViewAtBeginning() }
+    onSiteChanged: { words.clear(); ask(); grid.positionViewAtBeginning() }
     onSortChanged: { ask(); grid.positionViewAtBeginning() }
     Component.onCompleted: ask()
 
@@ -37,19 +47,22 @@ Item {
         height: Theme.control
         spacing: Theme.m
         Text {
-            text: library.kind === "videos" ? "Videos / Reels" : library.kind === "pictures" ? "Pictures" : library.site ? library.group?.name ?? library.site : "Everything"
+            readonly property string shown: library.picked.length ? library.heading || "Picked for you" : library.kind === "videos" ? "Videos / Reels" : library.kind === "pictures" ? "Pictures" : library.site ? library.group?.name ?? library.site : "Everything"
+            text: Theme.caps(shown); Accessible.name: shown
             textFormat: Text.PlainText
-            font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text
-            elide: Text.ElideRight; Layout.maximumWidth: Math.max(100, library.width - (sizer.visible ? 700 : 480))
+            font: Theme.display(library.width < 700 ? Theme.large : Theme.title); color: Theme.text
+            elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.maximumWidth: Math.ceil(implicitWidth)   // gives way before the controls do
         }
         Text {
             text: videos.count; visible: videos.loaded
-            font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.soft
+            font: Theme.display(library.width < 700 ? Theme.large : Theme.title); color: Theme.soft
         }
+        Press { visible: library.picked.length > 0 && library.width > 840; glyph: "\ue711"; text: "Show everything"; onClicked: library.everythingWanted() }
+        IconButton { visible: library.picked.length > 0 && library.width <= 840; glyph: "\ue711"; text: "Show everything"; onClicked: library.everythingWanted() }
         Item { Layout.fillWidth: true }
         SearchField {
-            id: search
-            Layout.preferredWidth: Math.min(280, library.width * 0.28)
+            id: words
+            Layout.preferredWidth: Math.min(280, library.width * 0.28) - (library.picked.length && library.width <= 840 ? 40 : 0)
             placeholderText: "Search title or creator"
             onTextChanged: typing.restart()
             Keys.onDownPressed: library.focusGrid()
@@ -80,7 +93,7 @@ Item {
             id: sizer
             implicitWidth: 96
             knob: true
-            visible: library.width > 840
+            visible: library.width > (library.picked.length ? 1000 : 900)
             from: 140; to: 340
             Accessible.name: "Picture size"
             onMoved: library.tile = value
@@ -92,10 +105,10 @@ Item {
 
     GridView {
         id: grid
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; topMargin: Theme.l; leftMargin: Theme.xl - 5; rightMargin: Theme.s }
+        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; topMargin: Theme.l; leftMargin: Theme.xl - Theme.gap / 2; rightMargin: Theme.s }
         readonly property int across: Math.max(1, Math.round((width - 16) / library.tile))
         cellWidth: Math.floor((width - 16) / across)
-        cellHeight: Math.round((cellWidth - 10) * 1.6) + 10
+        cellHeight: Math.round((cellWidth - Theme.gap) * 1.6) + Theme.gap
         clip: true
         model: videos
         focus: true
@@ -144,14 +157,14 @@ Item {
         action: "Choose a folder"; onActed: library.needsFolder()
     }
     Empty {
-        visible: videos.loaded && videos.count === 0 && hub.state.archive !== "" && search.text === ""
+        visible: videos.loaded && videos.count === 0 && hub.state.archive !== "" && words.text === ""
         glyph: "\ue714"; title: "Nothing here yet"
         advice: "Open a page with a video and press Snatch in the browser extension, or save a video on Facebook. It shows up here."
     }
     Empty {
-        visible: videos.loaded && videos.count === 0 && search.text !== ""
-        glyph: "\ue721"; title: `Nothing found for “${search.text}”`
+        visible: videos.loaded && videos.count === 0 && words.text !== ""
+        glyph: "\ue721"; title: `Nothing found for “${words.text}”`
         advice: "Try fewer letters, or look under Everything."
-        action: "Clear the search"; onActed: search.clear()
+        action: "Clear the search"; onActed: words.clear()
     }
 }

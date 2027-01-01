@@ -159,3 +159,42 @@ test("a refused cookie permission leaves the login off", async () => {
   assert.equal(popup.types("login").length, 0);
   assert.equal(popup.$("problem").hidden, false);
 });
+
+const BEFORE = "probably an ad before the video";
+const shownAs = async (items) => {
+  const { $ } = await open({ find: found({ items }) });
+  const facts = (box) => [...$(box).querySelectorAll(".video span")].map((span) => span.textContent);
+  return { best: facts("best")[0], rest: facts("rest") };
+};
+
+test("the best card says when it is as short as an ad", async () => {
+  const { best } = await shownAs([item({ seconds: 20, why: ["the largest part of the page", "as short as an ad", "playing with sound"] })]);
+  assert.equal(best, "0:20, 720p, as short as an ad");
+});
+
+test("another card says it is probably an ad before the video", async () => {
+  const { rest } = await shownAs([item(), item({ index: 1, seconds: 20, score: -27, why: [BEFORE, "as short as an ad"] })]);
+  assert.deepEqual(rest, [`0:20, 720p, ${BEFORE}`]);
+});
+
+test("other cards show no other reason", async () => {
+  const { rest } = await shownAs([item(), item({ index: 1, seconds: 20, why: ["as short as an ad", "playing with sound"] })]);
+  assert.deepEqual(rest, ["0:20, 720p"]);
+});
+
+// The reasons as rank.js writes them for a real 20 s clip: the popup must not call it an ad.
+const { rank } = require("../rank.js");
+const pages = require("./pages.js");
+
+for (const [name, expected, about, source, seen, lists] of [
+  ["whose length matches the page", "its length matches the page", 20, "https://cdn.example.net/clip.mp4", [], {}],
+  ["whose stream has the same length", "its stream has the same length", 0, "blob:x",
+    [pages.stream("https://cdn.example.net/clip.m3u8")], { "https://cdn.example.net/clip.m3u8": pages.list({ seconds: 20 }) }],
+]) {
+  test(`the best card of a short clip ${name} gives that reason, not "as short as an ad"`, async () => {
+    const items = rank({ frames: [pages.frame([pages.video({ seconds: 20, source })],
+      { about: { title: "Clip", seconds: about, address: pages.PAGE } })], seen, lists });
+    const { best } = await shownAs(items);
+    assert.equal(best, `0:20, 720p, ${expected}`);
+  });
+}

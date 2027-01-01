@@ -21,6 +21,7 @@ Item {
     }
     implicitHeight: inside.implicitHeight + 2 * Theme.s
     Rectangle { anchors { fill: parent; leftMargin: -Theme.s; rightMargin: -Theme.s } radius: Theme.round; color: Theme.raised; opacity: over.hovered ? 1 : 0 }
+    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
     HoverHandler { id: over }
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: line.menuWanted() }
     RowLayout {

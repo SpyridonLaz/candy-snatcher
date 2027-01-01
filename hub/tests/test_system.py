@@ -152,11 +152,12 @@ def program_run(monkeypatch):
 
     real_create_app = program.create_app
 
-    def create_app(library, worker, access, show, link):
+    def create_app(library, worker, access, show, link, agents):
         made["show"] = show
         made["link"] = link
         made["worker"] = worker
-        return real_create_app(library, worker, access, show, link)
+        made["agents"] = agents
+        return real_create_app(library, worker, access, show, link, agents)
 
     monkeypatch.setattr(program, "claim_port", lambda: object())
     monkeypatch.setattr(program, "Library", FakeLibrary)

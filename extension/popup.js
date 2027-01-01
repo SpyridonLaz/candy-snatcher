@@ -71,7 +71,8 @@ function videoCard(item, tabId, best) {
   const title = document.createElement("b");
   title.textContent = best ? item.title || "Video" : item.name || item.title || "Video";
   const facts = document.createElement("span");
-  const why = item.locked ? "copy-protected, can't be saved" : item.ad ? "looks like an ad" : item.how ? (best ? item.why.find((one) => /matches|same length|supported/.test(one)) || item.why[0] : "") : "play it first";
+  const reason = (words) => item.why.find((one) => words.test(one));
+  const why = item.locked ? "copy-protected, can't be saved" : item.ad ? "looks like an ad" : item.how ? (best ? reason(/matches|same length|supported/) || reason(/short as an ad/) || item.why[0] : reason(/before the video/) || "") : "play it first";
   facts.textContent = [length(item.seconds), item.height ? `${item.height}p` : "", why].filter(Boolean).join(", ");
   const take = document.createElement("button");
   take.type = "button";

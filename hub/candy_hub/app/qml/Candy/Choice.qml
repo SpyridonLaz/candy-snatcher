@@ -5,7 +5,7 @@ import QtQuick.Templates as T
 T.MenuItem {
     id: choice
     property string glyph
-    implicitHeight: visible ? 34 : 0
+    implicitHeight: visible ? Theme.control : 0
     implicitWidth: words.implicitWidth + leftPadding + rightPadding
     leftPadding: 40; rightPadding: Theme.l
     hoverEnabled: true
@@ -16,5 +16,5 @@ T.MenuItem {
         text: choice.checkable ? (choice.checked ? "\ue73e" : "") : choice.glyph
         font.family: Theme.icons; font.pixelSize: 15; color: choice.checkable ? Theme.mainLine : Theme.soft
     }
-    background: Rectangle { radius: 6; color: choice.highlighted || choice.hovered ? Theme.hover : "transparent" }
+    background: Rectangle { radius: Theme.round; color: choice.highlighted || choice.hovered ? Theme.hover : "transparent" }
 }

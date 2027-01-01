@@ -28,6 +28,7 @@ class FakeTray(QObject):
 
     ActivationReason = Reason
     activated = Signal(Reason)
+    messageClicked = Signal()
 
     def __init__(self, icon):
         super().__init__()
@@ -41,6 +42,9 @@ class FakeTray(QObject):
 
     def show(self):
         self.visible = True
+
+    def showMessage(self, title, text, icon=None):
+        pass
 
     def hide(self):
         self.visible = False

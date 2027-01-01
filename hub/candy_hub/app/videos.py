@@ -2,21 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, Property, Qt, QUrl, Signal, Slot
 
-from ..library import Library, plain
+from ..library import SORTS, Library
 from .background import Background
 
-SORTS: dict[str, Callable[[list[dict]], list[dict]]] = {
-    "newest": lambda rows: rows,  # as the library gives them
-    "oldest": lambda rows: rows[::-1],
-    "longest": lambda rows: sorted(rows, key=lambda row: -(row["duration"] or 0)),
-    "shortest": lambda rows: sorted(rows, key=lambda row: row["duration"] or float("inf")),
-    "title": lambda rows: sorted(rows, key=lambda row: plain(row["title"])),
-    "creator": lambda rows: sorted(rows, key=lambda row: (plain(row["creator"]), plain(row["title"]))),
-}
 FIELDS = ("itemId", "title", "creator", "duration", "source", "link", "problem", "nextTry", "pictures")
 
 
@@ -44,7 +34,7 @@ class VideoList(QAbstractListModel):
         self._library = library
         self._background = background
         self._status = status
-        self._wanted = {"search": "", "kind": "", "sort": "newest", "group": ""}
+        self._wanted = {"search": "", "kind": "", "sort": "newest", "group": "", "ids": None}
         self._rows: list[dict] = []
         self._waiting: list[dict] | None = None  # a newer list, not shown yet
         self._question = 0  # so a slow answer can't replace a later one
@@ -75,9 +65,10 @@ class VideoList(QAbstractListModel):
     # what the window does
     @Slot(str, str, str)
     @Slot(str, str, str, str)
-    def show(self, search: str, kind: str, sort: str, group: str = "") -> None:
-        """Another search, kind (videos, pictures or ""), order or site ("": all)."""
-        wanted = {"search": search, "kind": kind, "sort": sort if sort in SORTS else "newest", "group": group}
+    @Slot(str, str, str, str, "QVariantList")
+    def show(self, search: str, kind: str, sort: str, group: str = "", ids: list | None = None) -> None:
+        """Another search, kind (videos, pictures or ""), order or site ("": all). ids: only these, when there are any."""
+        wanted = {"search": search, "kind": kind, "sort": sort if sort in SORTS else "newest", "group": group, "ids": [int(one) for one in ids] if ids else None}
         if wanted != self._wanted or not self._loaded:
             self._wanted = wanted
             self._ask(at_once=True)
@@ -105,7 +96,7 @@ class VideoList(QAbstractListModel):
         question, wanted = self._question, dict(self._wanted)
 
         def work() -> list[dict]:
-            rows = self._library.items(self._status, search=wanted["search"], kind=wanted["kind"], group=wanted["group"])
+            rows = self._library.items(self._status, search=wanted["search"], kind=wanted["kind"], group=wanted["group"], ids=wanted["ids"])
             pictures = self._library.picture_files()
             return [entry(row, pictures.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
 

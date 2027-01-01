@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from .. import autostart, config, extension_folder
@@ -20,6 +20,10 @@ class Bridge(QObject):
     libraryChanged = Signal()  # something was added, finished or put in another place
     said = Signal(str, bool)  # a short message for the user; True: something went wrong
     showRequested = Signal()  # may come from another thread
+    viewWanted = Signal("QVariantMap")  # an agent shows something in the library
+    playWanted = Signal(int)
+    agentAsked = Signal()  # a new question from an agent; may come from another thread
+    _fromAgent = Signal(object)
 
     def __init__(self, hub: Hub, background: Background):
         super().__init__()
@@ -31,6 +35,10 @@ class Bridge(QObject):
         self._seeking: set[int] = set()  # videos whose creator is being looked up
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.look)
+        self._fromAgent.connect(self._doForAgent, Qt.ConnectionType.QueuedConnection)
+        self.agentAsked.connect(self.look, Qt.ConnectionType.QueuedConnection)
+        hub.agents.window = self
+        hub.agents.on_request = self.agentAsked.emit
 
     state = Property("QVariantMap", lambda self: self._state, notify=stateChanged)
     groups = Property("QVariantList", lambda self: self._state["groups"], notify=groupsChanged)
@@ -47,6 +55,7 @@ class Bridge(QObject):
             "waiting": state["waiting"] or {},
             "report": state["report"] or {},
             "backup_reported": state["backup_reported"] or 0,
+            "agents": state["agents"] | {"connected": [one | {"used_at": one["used_at"] or 0} for one in state["agents"]["connected"]]},
         }
 
     @staticmethod
@@ -220,6 +229,34 @@ class Bridge(QObject):
     @Slot(int)
     def removeClient(self, client_id: int) -> None:
         self._do(lambda: self._hub.library.remove_client(client_id))
+
+    # AI agents. The first two are for them (agent/tools.py) and may be called from any thread.
+    def present(self, view: dict) -> None:
+        self._fromAgent.emit(lambda: self.viewWanted.emit(view))
+
+    def play(self, item_id: int) -> None:
+        self._fromAgent.emit(lambda: self.playWanted.emit(item_id))
+
+    @Slot(object)
+    def _doForAgent(self, work) -> None:
+        self.showRequested.emit()
+        work()
+
+    @Slot(str, result=str)
+    def connectAgent(self, kind: str) -> str:
+        """Copies the setup for that kind of agent. Returns what to do with it."""
+        setup = self._hub.agents.connect(kind)
+        QGuiApplication.clipboard().setText(setup["text"])
+        self.look()
+        return setup["how"]
+
+    @Slot(int)
+    def disconnectAgent(self, agent_id: int) -> None:
+        self._do(lambda: self._hub.agents.disconnect(agent_id))
+
+    @Slot(str, bool)
+    def answerAgent(self, request_id: str, allow: bool) -> None:
+        self._do(lambda: self._hub.agents.answer(request_id, allow), lambda result: self.said.emit(result, False))
 
     # programs the hub needs
     @Slot()

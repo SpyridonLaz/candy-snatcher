@@ -4,6 +4,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yt_dlp
@@ -398,11 +399,14 @@ class Site:
 
 
 @pytest.fixture
-def site():
+def site(monkeypatch):
     sites = []
 
     def start(live=False):
         sites.append(Site(live))
+        # yt-dlp is not let onto this PC, so the test's server is let through like the user's own proxy.
+        open_here = {("127.0.0.1", urlsplit(one.url).port) for one in sites}
+        monkeypatch.setattr(downloader, "_proxies", lambda: open_here)
         return sites[-1]
 
     yield start

@@ -19,7 +19,7 @@ Item {
     ColumnLayout {
         anchors { fill: parent; margins: Theme.xl; bottomMargin: 0 }
         spacing: Theme.m
-        Text { text: "Downloads"; font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text; Layout.preferredHeight: Theme.control }
+        Text { text: "DOWNLOADS"; Accessible.name: "Downloads"; font: Theme.display(Theme.title); color: Theme.text; Layout.preferredHeight: Theme.control }
 
         Section {
             title: page.now.paused ? "Paused" : page.busy ? page.now.current.title || "Untitled video" : page.now.waiting.text ? "Waiting" : page.now.counts.queued ? "The next one starts soon" : "Everything is saved"
@@ -54,7 +54,7 @@ Item {
 
         RowLayout {
             Layout.topMargin: Theme.s
-            spacing: Theme.xs
+            spacing: Theme.s
             Repeater {
                 model: page.lists.length
                 T.AbstractButton {
@@ -76,13 +76,14 @@ Item {
                             anchors.centerIn: parent
                             spacing: Theme.s
                             Label { id: tabName; text: tab.one.text; strong: tab.checked; wrapMode: Text.NoWrap }
-                            Text { anchors.baseline: tabName.baseline; text: tab.one.count; font.family: Theme.head; font.pixelSize: 14; color: tab.one.name === "failed" && tab.one.count ? Theme.bad : Theme.soft }
+                            Text { anchors.baseline: tabName.baseline; text: tab.one.count; font.family: Theme.head; font.pixelSize: Theme.normal; color: tab.one.name === "failed" && tab.one.count ? Theme.bad : Theme.soft }
                         }
                     }
                     background: Rectangle {
-                        radius: height / 2
-                        color: tab.checked ? Theme.raised : tab.hovered ? Theme.hover : "transparent"
+                        radius: Theme.round
+                        color: tab.hovered ? Theme.hover : "transparent"
                         border.width: tab.visualFocus ? 2 : 0; border.color: Theme.mainLine
+                        Rectangle { visible: tab.checked; anchors.bottom: parent.bottom; width: parent.width; height: 3; color: Theme.text }
                     }
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                 }
@@ -92,6 +93,7 @@ Item {
             Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Remove all"; onClicked: hub.skipFailed() }
             Press { visible: (page.list === "unsupported" && page.now.counts.unsupported > 0 || page.list === "failed" && page.now.stale_posts > 0) && !facebook.running; enabled: facebook.here; main: true; text: "Save pictures"; onClicked: hub.tellBrowser("pictures") }
         }
+        Rectangle { Layout.fillWidth: true; Layout.alignment: Qt.AlignTop; Layout.topMargin: -Theme.m - 1; implicitHeight: 1; color: Theme.line }
         Label {
             visible: page.list === "unsupported" && page.now.counts.unsupported > 0
             Layout.fillWidth: true

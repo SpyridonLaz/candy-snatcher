@@ -11,11 +11,11 @@ Rectangle {
     property alias below: under.data
     Layout.fillWidth: true
     implicitHeight: inside.implicitHeight + 2 * Theme.l
-    radius: Theme.round
-    color: Theme.raised
+    color: "transparent"
+    Rectangle { width: parent.width; height: 1; color: Theme.line }
     ColumnLayout {
         id: inside
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.l }
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: Theme.l }
         spacing: Theme.m
         RowLayout {
             spacing: Theme.l
@@ -23,7 +23,7 @@ Rectangle {
                 spacing: 2
                 Layout.fillWidth: true
                 Label { text: section.title; strong: true; Layout.fillWidth: true }
-                Label { text: section.note; soft: !section.bad; color: section.bad ? Theme.bad : Theme.soft; visible: text !== ""; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+                Label { text: section.note; soft: !section.bad; color: section.bad ? Theme.bad : Theme.soft; visible: text !== ""; Layout.fillWidth: true; wrapMode: Text.WrapAtWordBoundaryOrAnywhere }
             }
             RowLayout { id: side; spacing: Theme.s; Layout.alignment: Qt.AlignVCenter }
         }

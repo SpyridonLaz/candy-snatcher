@@ -1,4 +1,4 @@
-"""Who may talk to the hub: paired extensions, with a token."""
+"""Who may talk to the hub: paired extensions and connected AI agents, each with a token of its own kind."""
 
 from __future__ import annotations
 
@@ -21,6 +21,11 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _token(request: HTTPConnection) -> str:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token if scheme.lower() == "bearer" else ""
+
+
 class Access:
     def __init__(self, library: Library):
         self._library = library
@@ -38,8 +43,8 @@ class Access:
         origin = request.headers.get("origin")
         if origin is not None and not origin.startswith("chrome-extension://"):
             return False
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not token:
+        token = _token(request)
+        if not token:
             return False
         digest = _hash(token)
         return any([hmac.compare_digest(digest, known) for known in self._library.client_hashes()])
@@ -47,6 +52,18 @@ class Access:
     def client_of(self, token: object) -> int | None:
         """The paired browser this token belongs to."""
         return self._library.client_with(_hash(token)) if isinstance(token, str) and token else None
+
+    # agents
+    def new_agent(self, name: str) -> str:
+        """A key for one AI agent. Only its hash is kept."""
+        token = secrets.token_urlsafe(32)
+        self._library.add_agent(name, _hash(token))
+        return token
+
+    def agent_of(self, request: HTTPConnection) -> dict | None:
+        """The agent this request comes from, as {id, name}."""
+        token = _token(request)
+        return self._library.agent_with(_hash(token)) if token else None
 
     # pairing
     def new_code(self) -> dict:

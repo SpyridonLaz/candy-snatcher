@@ -143,9 +143,10 @@ def titles(desktop):
 
 
 def heading(desktop):
-    found = [i.property("text") for i in one(desktop, "Library").childItems()[0].childItems()
-             if isinstance(i.property("text"), str) and i.isVisible()]
-    return found[0]
+    """The page title: the words as drawn (capitals) and as read out."""
+    title = next(i for i in one(desktop, "Library").childItems()[0].childItems()
+                 if isinstance(i.property("text"), str) and i.isVisible())
+    return title.property("text"), run(title, "Accessible.name")
 
 
 def checked(desktop):
@@ -180,11 +181,11 @@ def test_the_first_saved_post_brings_the_pictures_entry(qapp, desktop, library, 
 
 
 @pytest.mark.parametrize("text, site, kind, listed, title", [
-    ("Facebook", "facebook", "", FB_POSTS + FB_VIDEOS, "Facebook"),
-    (VIDEOS, "facebook", "videos", FB_VIDEOS, VIDEOS),
-    (PICTURES, "facebook", "pictures", FB_POSTS, PICTURES),
-    ("video.example", "video.example", "", ["Elsewhere"], "video.example"),
-    (VIDEOS, "video.example", "videos", ["Elsewhere"], VIDEOS),
+    ("Facebook", "facebook", "", FB_POSTS + FB_VIDEOS, ("FACEBOOK", "Facebook")),
+    (VIDEOS, "facebook", "videos", FB_VIDEOS, ("VIDEOS / REELS", VIDEOS)),
+    (PICTURES, "facebook", "pictures", FB_POSTS, ("PICTURES", PICTURES)),
+    ("video.example", "video.example", "", ["Elsewhere"], ("VIDEO.EXAMPLE", "video.example")),
+    (VIDEOS, "video.example", "videos", ["Elsewhere"], ("VIDEOS / REELS", VIDEOS)),
 ])
 def test_a_click_on_an_entry_shows_what_it_names(qapp, both, warnings, text, site, kind, listed, title):  # noqa: F811
     click(qapp, both, entry(both, text, site))
@@ -198,7 +199,7 @@ def test_everything_shows_all_again(qapp, both):
     click(qapp, both, entry(both, PICTURES))
     click(qapp, both, entry(both, "Everything"))
     assert (both.window.property("site"), both.window.property("kind")) == ("", "")
-    assert len(titles(both)) == 6 and heading(both) == "Everything"
+    assert len(titles(both)) == 6 and heading(both) == ("EVERYTHING", "Everything")
     assert checked(both) == [("Everything", "")]
 
 

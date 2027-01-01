@@ -73,10 +73,10 @@ class Worker:
     def paused(self) -> bool:
         return self.library.get("paused") == "1"
 
-    def set_paused(self, paused: bool) -> None:
-        """Pausing lets the running download finish. Resuming also ends a hold."""
+    def set_paused(self, paused: bool, *, keep_hold: bool = False) -> None:
+        """Pausing lets the running download finish. Resuming also ends a hold, unless keep_hold."""
         self.library.set("paused", "1" if paused else "0")
-        if not paused:
+        if not paused and not keep_hold:
             self._hold_until = 0.0
         self.wake()
 

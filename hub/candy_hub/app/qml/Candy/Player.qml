@@ -17,6 +17,7 @@ Item {
     property int picture: 0          // which one of a post
     readonly property var pictures: video.pictures || []
     readonly property bool still: pictures.length > 0
+    readonly property alias controls: bar.height   // what the bar at the bottom covers
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool broken: still ? photo.status === Image.Error : media.error !== MediaPlayer.NoError
     readonly property int place: { videos.count; return visible ? videos.indexOf(itemId) : -1 }
@@ -152,7 +153,7 @@ Item {
             id: flash
             function say(code) { sign.text = code; fading.restart() }
             anchors.centerIn: parent
-            width: 84; height: 84; radius: 42; color: Theme.glass; opacity: 0
+            width: 84; height: 84; radius: Theme.round; color: Theme.glass; opacity: 0
             Text { id: sign; anchors.centerIn: parent; font.family: Theme.icons; font.pixelSize: 34; color: Theme.glassInk }
             NumberAnimation { id: fading; target: flash; property: "opacity"; from: 0.9; to: 0; duration: 550; easing.type: Easing.InQuad }
         }
@@ -161,7 +162,7 @@ Item {
             anchors.centerIn: parent
             spacing: Theme.m
             width: Math.min(400, parent.width - 2 * Theme.xl)
-            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; font.family: Theme.head; font.pixelSize: 22; color: Theme.glassInk
+            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; font: Theme.display(Theme.large); color: Theme.glassInk
                 text: hub.details.present === false ? "The file is no longer in the archive folder" : player.still ? "This picture can't be shown here" : "This video can't be played here" }
             Press { anchors.horizontalCenter: parent.horizontalCenter; text: "Open the original"; onClicked: hub.openLink(player.video.link) }
         }
@@ -173,7 +174,7 @@ Item {
             opacity: player.awake ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.slow } }
-            gradient: Gradient { GradientStop { position: 0; color: "#b3000000" } GradientStop { position: 1; color: "transparent" } }
+            gradient: Gradient { GradientStop { position: 0; color: "#cc000000" } GradientStop { position: 0.55; color: "#99000000" } GradientStop { position: 1; color: "transparent" } }
             RowLayout {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.l }
                 spacing: Theme.m
@@ -190,6 +191,7 @@ Item {
         // left and right: the other videos
         component Edge: IconButton {
             onVideo: true; side: 56
+            Rectangle { anchors.fill: parent; z: -2; radius: Theme.round; color: Theme.shade }
             anchors.verticalCenter: parent.verticalCenter
             opacity: player.awake && enabled ? 1 : 0
             visible: opacity > 0
@@ -202,10 +204,8 @@ Item {
         Rectangle {
             id: bar
             readonly property bool held: over.hovered || seekBar.pressed || loud.pressed || speeds.visible
-            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Theme.xl }
-            width: Math.min(700, parent.width - 2 * Theme.l)
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: controls.implicitHeight + 2 * Theme.m
-            radius: 22
             color: Theme.glass
             opacity: player.awake ? 1 : 0
             visible: opacity > 0
@@ -220,7 +220,7 @@ Item {
                 RowLayout {
                     visible: !player.still
                     spacing: Theme.m
-                    component Clock: Text { font.family: Theme.head; font.pixelSize: 14; color: Theme.glassInk; Layout.minimumWidth: 36 }
+                    component Clock: Text { font.family: Theme.head; font.pixelSize: Theme.normal; color: Theme.glassInk; Layout.minimumWidth: 36 }
                     Clock { text: Theme.clock(media.position / 1000) }
                     Range {
                         id: seekBar
@@ -242,7 +242,7 @@ Item {
                         visible: player.still
                         anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                         text: `${player.picture + 1} / ${player.pictures.length}`
-                        font.family: Theme.head; font.pixelSize: 16; color: Theme.glassInk
+                        font.family: Theme.head; font.pixelSize: Theme.normal; color: Theme.glassInk
                     }
                     Row {
                         visible: !player.still

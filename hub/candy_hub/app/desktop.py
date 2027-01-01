@@ -105,6 +105,7 @@ class Desktop:
             raise RuntimeError("The window could not be loaded")
         self.window = self.engine.rootObjects()[0]
         self.bridge.showRequested.connect(self.show)
+        self.bridge.agentAsked.connect(self._tell)
         self.background.run(extension_folder.prepare)
         self._listen()
         self._make_tray()
@@ -119,6 +120,12 @@ class Desktop:
         self.window.show()
         self.window.raise_()
         self.window.requestActivate()
+
+    def _tell(self) -> None:
+        """An agent waits for an answer, but the user may be elsewhere."""
+        waiting = self.hub.agents.requests.waiting()
+        if waiting and not self.window.isActive():
+            self.tray.showMessage(f"{waiting[-1]['agent']} asks", f"{waiting[-1]['title']}? Click to answer.", self.app.windowIcon())
 
     def _listen(self) -> None:
         self._server = QLocalServer()
@@ -162,6 +169,7 @@ class Desktop:
         self.tray.setContextMenu(self.menu)
         clicks = (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick)
         self.tray.activated.connect(lambda reason: self.show() if reason in clicks else None)
+        self.tray.messageClicked.connect(self.show)
         self.tray.show()
 
     def run(self, *, hidden: bool) -> None:

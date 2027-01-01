@@ -151,6 +151,17 @@
         locked: Boolean(list?.locked), ad, how: media.kind === "file" ? "file" : "stream", url: media.url, score, why: ad ? ["an ad"] : ["loaded by the page"] });
     }
 
+    // An ad often plays first in the main player, while the real stream is loaded but belongs to no player yet.
+    for (const item of found) {
+      if (item.index < 0 || item.ad || !(item.seconds > 0 && item.seconds < 60) || near(item.seconds, said)) continue;
+      const waiting = found.filter((other) => other.index < 0 && !other.ad && other.frameId === item.frameId &&
+        other.seconds >= 60 && other.seconds >= item.seconds * 3);
+      if (waiting.length) {
+        item.score = Math.min(item.score - 50, Math.max(...waiting.map((other) => other.score)) - 1); // never above the real one
+        item.why.unshift("probably an ad before the video");
+      }
+    }
+
     // Known sites are fetched by their page address: better quality, and no ads.
     const best = found.filter((item) => !item.ad && item.frameId === top.frameId).sort((a, b) => b.score - a.score)[0];
     if (known && best) {

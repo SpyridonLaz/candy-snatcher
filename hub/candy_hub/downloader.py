@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.cookiejar
+import ipaddress
 import logging
 import re
 import shutil
 import socket
 import subprocess
+import sys
+import threading
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from . import config
 from .files import clean_text
@@ -60,6 +66,7 @@ NEEDS_LOGIN = "Needs a login"
 
 # First match wins.
 _REASONS: list[tuple[str, type[DownloadProblem], str]] = [
+    (r"inside the home network", GiveUp, "The link leads to an address on this PC or in the home network, so it was not opened."),
     (r"\b429\b|too many requests|temporarily blocked|rate.?limit", RateLimited, "{site} asked us to slow down."),
     (r"http error 5\d\d|service unavailable|bad gateway", DownloadProblem, "Connection problem at {site}."),
     (r"no space left|not enough space|errno 28", DownloadProblem, "The drive is full."),
@@ -108,6 +115,54 @@ def _lend(ydl, cookies: list[dict]) -> None:
             0, cookie["name"], cookie["value"], None, False, domain, domain.startswith("."), domain.startswith("."),
             cookie["path"], True, cookie["secure"], None, True, None, None, {},
         ))
+
+
+def _proxies() -> set[tuple[str, int]]:
+    """The real addresses of the user's own proxies; those may well be on this PC."""
+    found = set()
+    for address in urllib.request.getproxies().values():
+        try:
+            parts = urlsplit(address if "//" in address else f"http://{address}")
+            port = parts.port or (443 if parts.scheme == "https" else 1080 if parts.scheme.startswith("socks") else 80)
+            try:
+                found.add((str(ipaddress.ip_address(parts.hostname)), port))
+            except ValueError:  # a name
+                found.update((one[4][0], port) for one in socket.getaddrinfo(parts.hostname, port, 0, socket.SOCK_STREAM))
+        except (OSError, ValueError):  # not there right now, or nonsense
+            pass
+    return found
+
+
+_guarded = threading.local()
+
+
+def _check_connection(event: str, args: tuple) -> None:
+    """Python calls this before every connection, whichever library makes it."""
+    if event != "socket.connect" or not getattr(_guarded, "on", False):
+        return
+    host, port = args[1][:2]
+    try:
+        address = ipaddress.ip_address(str(host).partition("%")[0])
+    except ValueError:  # a name that was not looked up yet, so nobody knows where it leads
+        raise OSError("An address inside the home network, maybe") from None
+    address = getattr(address, "ipv4_mapped", None) or address
+    if not address.is_global and (str(address), port) not in _guarded.proxies:
+        raise OSError("An address inside the home network")
+
+
+sys.addaudithook(_check_connection)
+
+
+@contextlib.contextmanager
+def _outside_only():
+    """yt-dlp follows redirects and addresses inside addresses, so a harmless looking link can end at the router.
+    In here, this thread only reaches the internet. ffmpeg, a program of its own that fetches some streams, is not covered."""
+    _guarded.proxies = _proxies()
+    _guarded.on = True
+    try:
+        yield
+    finally:
+        _guarded.on = False
 
 
 def _no_live(info: dict, *, incomplete: bool = False) -> None:
@@ -188,7 +243,7 @@ def download(
     popen = external.Popen  # for streams that ffmpeg fetches; only one download runs at a time
     external.Popen = _watched(popen, folder, lambda: on_progress(None))
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with _outside_only(), yt_dlp.YoutubeDL(options) as ydl:
             _lend(ydl, cookies or [])
             info = ydl.extract_info(url, download=True)
     except Stopped:
@@ -236,7 +291,7 @@ def find_creator(url: str, extractors: list[str] | None, *, headers: dict[str, s
                "socket_timeout": 10, "retries": 0, "extractor_retries": 0, "cachedir": False, "quiet": True, "logger": _Quiet(),
                "ignore_no_formats_error": True}
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with _outside_only(), yt_dlp.YoutubeDL(options) as ydl:
             _lend(ydl, cookies or [])
             info = ydl.extract_info(url, download=False) or {}
     except yt_dlp.utils.YoutubeDLError as error:
@@ -253,7 +308,7 @@ def answers(url: str, extractors: list[str]) -> bool:
     options = {"allowed_extractors": extractors, "noplaylist": True, "socket_timeout": 20, "cachedir": False,
                "quiet": True, "logger": _Quiet()}
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with _outside_only(), yt_dlp.YoutubeDL(options) as ydl:
             ydl.extract_info(url, download=False)
     except yt_dlp.utils.YoutubeDLError as error:
         return isinstance(explain(str(error)), GiveUp)  # "removed" is an answer too
