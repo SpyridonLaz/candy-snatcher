@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS collections (
     label   TEXT NOT NULL DEFAULT '',
     UNIQUE (site, site_id)
 );
+CREATE TABLE IF NOT EXISTS pictures (
+    item_id INTEGER NOT NULL REFERENCES items (id),
+    number  INTEGER NOT NULL,
+    path    TEXT NOT NULL,
+    size    INTEGER NOT NULL,
+    sha256  TEXT NOT NULL,
+    PRIMARY KEY (item_id, number)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS site_labels (
     site  TEXT PRIMARY KEY,
     label TEXT NOT NULL
@@ -408,12 +416,58 @@ class Library:
             return {**dict(row), "attempts": row["attempts"] + 1}
 
     def finish(self, item_id: int, *, title: str, creator: str, file_path: str, size: int, duration: float | None,
-               sha256: str, creator_url: str = "") -> None:
+               sha256: str, creator_url: str = "", note: str = "") -> None:
         self._write(
             "UPDATE items SET status='done', title=?, creator=?, file_path=?, size=?, duration=?, "
-            "sha256=?, creator_url=?, skipped=0, error='', finished_at=? WHERE id=?",
-            (title, creator, file_path, size, duration, sha256, creator_url, time.time(), item_id),
+            "sha256=?, creator_url=?, skipped=0, error=?, finished_at=? WHERE id=?",
+            (title, creator, file_path, size, duration, sha256, creator_url, note, time.time(), item_id),
         )
+
+    # posts with pictures
+    def posts_to_read(self, most: int = 500) -> list[dict]:
+        """Saved posts whose pictures are not here: new ones and those that failed, or else the ones without a result."""
+        sql = (
+            "SELECT id, site_id, source_url FROM items WHERE site='facebook' AND site_id LIKE 'link-%' AND NOT skipped "
+            "AND status IN ('unsupported', 'failed') AND source_url LIKE 'https://www.facebook.com/%' "
+            # posts and photos, not the groups, pages, events and things for sale that were saved
+            "AND (source_url LIKE '%/posts/%' OR source_url LIKE '%/permalink/%' OR source_url LIKE '%/permalink.php%' "
+            "OR source_url LIKE '%/story.php%' OR source_url LIKE '%/photo/%' OR source_url LIKE '%/photo.php%' OR source_url LIKE '%/photo?%' OR source_url LIKE '%/photos/%')"
+        )
+        return (self._rows(f"{sql} AND (status='failed' OR error='') ORDER BY {SAVED} DESC LIMIT ?", (most,))
+                or self._rows(f"{sql} ORDER BY finished_at LIMIT ?", (most,)))  # the one looked at longest ago first
+
+    def stale_posts(self) -> int:
+        """Posts whose pictures did not arrive, so the browser has to read them again."""
+        return self._rows("SELECT COUNT(*) AS n FROM items WHERE site='facebook' AND site_id LIKE 'link-%' AND status='failed' AND NOT skipped")[0]["n"]
+
+    def want_pictures(self, site_id: str, request: str) -> bool:
+        """The addresses of a post's pictures arrived, so it waits for its download."""
+        return self._write(
+            "UPDATE items SET status='queued', request=?, error='', attempts=0, next_try_at=0 "
+            "WHERE site='facebook' AND site_id=? AND site_id LIKE 'link-%' AND NOT skipped AND status IN ('unsupported', 'failed')", (request, site_id),
+        ).rowcount > 0
+
+    def no_pictures(self, site_id: str, reason: str) -> None:
+        self._write(
+            "UPDATE items SET status='unsupported', error=?, finished_at=? WHERE site='facebook' AND site_id=? AND site_id LIKE 'link-%' "
+            "AND status IN ('unsupported', 'failed')", (reason, time.time(), site_id)
+        )
+
+    def finish_pictures(self, item_id: int, *, title: str, creator: str, creator_url: str, files: list[tuple[str, int, str]],
+                        note: str = "") -> None:
+        """files: path, size and SHA-256 of every picture, in order. note: what the user should know about it."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM pictures WHERE item_id=?", (item_id,))
+            self._db.executemany("INSERT INTO pictures VALUES (?, ?, ?, ?, ?)", [(item_id, n, *file) for n, file in enumerate(files, 1)])
+            self.finish(item_id, title=title, creator=creator, file_path=files[0][0], size=sum(file[1] for file in files), duration=None,
+                        sha256=files[0][2], creator_url=creator_url, note=note)
+
+    def picture_files(self) -> dict[int, list[str]]:
+        """Where the pictures of each post are."""
+        result: dict[int, list[str]] = {}
+        for row in self._rows("SELECT item_id, path FROM pictures ORDER BY item_id, number"):
+            result.setdefault(row["item_id"], []).append(row["path"])
+        return result
 
     def set_creator_url(self, item_id: int, url: str) -> None:
         self._write("UPDATE items SET creator_url=? WHERE id=?", (url, item_id))

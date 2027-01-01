@@ -17,10 +17,10 @@ SORTS: dict[str, Callable[[list[dict]], list[dict]]] = {
     "title": lambda rows: sorted(rows, key=lambda row: plain(row["title"])),
     "creator": lambda rows: sorted(rows, key=lambda row: (plain(row["creator"]), plain(row["title"]))),
 }
-FIELDS = ("itemId", "title", "creator", "duration", "source", "link", "problem", "nextTry", "filed")
+FIELDS = ("itemId", "title", "creator", "duration", "source", "link", "problem", "nextTry", "filed", "pictures")
 
 
-def entry(row: dict, filed: list[int]) -> dict:
+def entry(row: dict, filed: list[int], pictures: list[str] = ()) -> dict:
     return {
         "itemId": row["id"],
         "title": row["title"] or "Untitled video",
@@ -31,6 +31,7 @@ def entry(row: dict, filed: list[int]) -> dict:
         "problem": row["error"],
         "nextTry": row["next_try_at"] or 0,
         "filed": filed,
+        "pictures": [QUrl.fromLocalFile(path) for path in pictures],
     }
 
 
@@ -107,7 +108,8 @@ class VideoList(QAbstractListModel):
         def work() -> list[dict]:
             rows = self._library.items(self._status, search=wanted["search"], collection=wanted["collection"] or None, group=wanted["group"])
             filing = self._library.filing()
-            return [entry(row, filing.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
+            pictures = self._library.picture_files()
+            return [entry(row, filing.get(row["id"], []), pictures.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
 
         def then(rows: list[dict]) -> None:
             if question != self._question:

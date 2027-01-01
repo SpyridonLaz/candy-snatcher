@@ -173,7 +173,7 @@ class Bridge(QObject):
 
     @Slot(str)
     def tellBrowser(self, command: str) -> None:
-        if command in ("check", "import", "stop"):
+        if command in ("check", "import", "stop", "pictures"):
             self._do(lambda: self._hub.tell_browser(command))
 
     # downloads

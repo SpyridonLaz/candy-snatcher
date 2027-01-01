@@ -44,6 +44,7 @@ class Hub:
             "counts": self.library.counts(),
             "collections": self.library.collections(),
             "groups": self.library.groups(),
+            "stale_posts": self.library.stale_posts(),
             "clients": [client | {"here": client["id"] in here} for client in self.library.clients()],
             "autostart": autostart.enabled(),
             "backup_reported": reported,
@@ -93,7 +94,7 @@ class Hub:
         self.library.name_site(site, self._name(name))
 
     def tell_browser(self, command: str) -> None:
-        """check, import or stop. Raises ValueError when no browser listens."""
+        """check, import, pictures or stop. Raises ValueError when no browser listens."""
         if not self.link.send(command):
             raise ValueError("Your browser is not connected. Open it, and check that the extension is installed.")
 

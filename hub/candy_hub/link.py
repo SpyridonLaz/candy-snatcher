@@ -15,7 +15,7 @@ from .library import Library
 
 log = logging.getLogger(__name__)
 
-COMMANDS = ("check", "import", "stop", "login", "update")
+COMMANDS = ("check", "import", "stop", "login", "update", "pictures")
 
 
 class Link:

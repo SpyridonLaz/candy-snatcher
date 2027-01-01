@@ -43,7 +43,7 @@ Item {
         Section {
             id: facebook
             readonly property bool here: page.now.clients.some((one) => one.here)
-            readonly property bool running: here && /^(Import (starting|running|paused)|Reading|Looking for)/.test(page.now.report.text || "")
+            readonly property bool running: here && /^(Import (starting|running|paused)|Reading|Looking for|Saving pictures: )/.test(page.now.report.text || "")
             title: page.now.report.text ? `Facebook Saved, ${Theme.when(page.now.report.at)}` : "Facebook Saved"
             note: !page.now.clients.length ? "Install the browser extension first, under Settings." : [page.now.report.text || "Not checked yet.", here ? "" : "Open your browser to check again."].filter(Boolean).join("\n")
             bad: page.now.report.kind === "problem"
@@ -90,11 +90,13 @@ Item {
             Item { Layout.fillWidth: true }
             Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Try all again"; onClicked: hub.retryAll() }
             Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Remove all"; onClicked: hub.skipFailed() }
+            Press { visible: (page.list === "unsupported" && page.now.counts.unsupported > 0 || page.list === "failed" && page.now.stale_posts > 0) && !facebook.running; enabled: facebook.here; main: true; text: "Save pictures"; onClicked: hub.tellBrowser("pictures") }
         }
         Label {
             visible: page.list === "unsupported" && page.now.counts.unsupported > 0
             Layout.fillWidth: true
-            text: "Posts, photos and links you saved. Candy Snatcher only saves videos for now, so these are kept as a list."
+            text: facebook.here ? "Posts and links you saved. Save pictures opens the Facebook posts one by one in your browser and saves their pictures as JPG. It takes its time, so Facebook is not bothered."
+                : "Posts and links you saved. Open your browser with the extension to save the pictures of Facebook posts."
             soft: true
         }
         ListView {

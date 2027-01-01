@@ -14,8 +14,11 @@ Item {
     property bool muted: false
     property bool awake: true        // the controls are showing
     property bool info: false
+    property int picture: 0          // which one of a post
+    readonly property var pictures: video.pictures || []
+    readonly property bool still: pictures.length > 0
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
-    readonly property bool broken: media.error !== MediaPlayer.NoError
+    readonly property bool broken: still ? photo.status === Image.Error : media.error !== MediaPlayer.NoError
     readonly property int place: { videos.count; return visible ? videos.indexOf(itemId) : -1 }
     signal fullWanted(bool wanted)
     signal closed(int itemId)
@@ -26,15 +29,17 @@ Item {
         const found = videos.at(videos.indexOf(id))
         if (found.itemId === undefined) return
         itemId = id
+        picture = 0                  // before the new list comes
         video = found
         hub.inspect(id)
         media.stop()
-        media.source = found.source
+        media.source = found.pictures.length ? "" : found.source
         if (!visible) { visible = true; opening.restart() }
         forceActiveFocus()
-        media.play()
+        if (!still) media.play()
         wake()
     }
+    function turn(by) { picture = (picture + by + pictures.length) % pictures.length; wake() }
     function hide() {
         if (!visible) return
         speeds.close(); menu.close()
@@ -48,8 +53,14 @@ Item {
         if (place >= 0 && next.itemId !== undefined) show(next.itemId)
         else wake()
     }
-    function toggle() { playing ? media.pause() : media.play(); flash.say(playing ? "\ue768" : "\ue769"); wake() }
-    function seek(seconds) { media.position = Math.min(media.duration, Math.max(0, media.position + seconds * 1000)); wake() }
+    function toggle() {
+        if (still) { turn(1); return }
+        playing ? media.pause() : media.play(); flash.say(playing ? "\ue768" : "\ue769"); wake()
+    }
+    function seek(seconds) {
+        if (still) { turn(seconds > 0 ? 1 : -1); return }
+        media.position = Math.min(media.duration, Math.max(0, media.position + seconds * 1000)); wake()
+    }
     function louder(by) { muted = false; volume = Math.min(1, Math.max(0, volume + by)); wake() }
     function wake() { awake = true; rest.restart() }
 
@@ -69,7 +80,7 @@ Item {
     }
 
     NumberAnimation { id: opening; target: player; property: "opacity"; from: 0; to: 1; duration: Theme.slow }
-    Timer { id: rest; interval: 2600; onTriggered: player.playing && !bar.held && !player.info ? player.awake = false : restart() }
+    Timer { id: rest; interval: 2600; onTriggered: (player.playing || player.still) && !bar.held && !player.info ? player.awake = false : restart() }
     onPlayingChanged: wake()
     onInfoChanged: wake()
 
@@ -104,10 +115,17 @@ Item {
         Behavior on anchors.rightMargin { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
         Image {   // until the first frame is there
             anchors.fill: parent
-            visible: media.position === 0 && !player.broken
+            visible: !player.broken && (player.still ? photo.status !== Image.Ready : media.position === 0)
             source: glow.source; fillMode: Image.PreserveAspectFit; asynchronous: true
         }
-        VideoOutput { id: screen; anchors.fill: parent; visible: !player.broken }
+        VideoOutput { id: screen; anchors.fill: parent; visible: !player.broken && !player.still }
+        Image {
+            id: photo
+            anchors.fill: parent
+            source: player.visible && player.still ? player.pictures[player.picture] : ""
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true; autoTransform: true; mipmap: true
+        }
 
         HoverHandler {
             cursorShape: player.awake ? Qt.ArrowCursor : Qt.BlankCursor
@@ -144,7 +162,7 @@ Item {
             spacing: Theme.m
             width: Math.min(400, parent.width - 2 * Theme.xl)
             Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; font.family: Theme.head; font.pixelSize: 22; color: Theme.glassInk
-                text: hub.details.present === false ? "The file is no longer in the archive folder" : "This video can't be played here" }
+                text: hub.details.present === false ? "The file is no longer in the archive folder" : player.still ? "This picture can't be shown here" : "This video can't be played here" }
             Press { anchors.horizontalCenter: parent.horizontalCenter; text: "Open the original"; onClicked: hub.openLink(player.video.link) }
         }
 
@@ -177,8 +195,8 @@ Item {
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.slow } }
         }
-        Edge { anchors { left: parent.left; leftMargin: Theme.l } glyph: "\ue76b"; text: "Previous video"; keys: "Up"; enabled: player.place > 0; onClicked: player.step(-1) }
-        Edge { anchors { right: parent.right; rightMargin: Theme.l } glyph: "\ue76c"; text: "Next video"; keys: "Down"; enabled: player.place >= 0 && player.place < videos.count - 1; onClicked: player.step(1) }
+        Edge { anchors { left: parent.left; leftMargin: Theme.l } glyph: "\ue76b"; text: "Previous one"; keys: "Up"; enabled: player.place > 0; onClicked: player.step(-1) }
+        Edge { anchors { right: parent.right; rightMargin: Theme.l } glyph: "\ue76c"; text: "Next one"; keys: "Down"; enabled: player.place >= 0 && player.place < videos.count - 1; onClicked: player.step(1) }
 
         // bottom: the controls
         Rectangle {
@@ -200,6 +218,7 @@ Item {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: Theme.l; rightMargin: Theme.l }
                 spacing: Theme.xs
                 RowLayout {
+                    visible: !player.still
                     spacing: Theme.m
                     component Clock: Text { font.family: Theme.head; font.pixelSize: 14; color: Theme.glassInk; Layout.minimumWidth: 36 }
                     Clock { text: Theme.clock(media.position / 1000) }
@@ -219,7 +238,14 @@ Item {
                 Item {
                     Layout.fillWidth: true
                     implicitHeight: 52
+                    Text {
+                        visible: player.still
+                        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                        text: `${player.picture + 1} / ${player.pictures.length}`
+                        font.family: Theme.head; font.pixelSize: 16; color: Theme.glassInk
+                    }
                     Row {
+                        visible: !player.still
                         anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                         spacing: Theme.xs
                         IconButton { glyph: player.muted || player.volume === 0 ? "\ue74f" : player.volume < 0.5 ? "\ue993" : "\ue767"; text: player.muted ? "Sound on" : "Mute"; keys: "M"; onVideo: true; onClicked: player.muted = !player.muted }
@@ -236,14 +262,17 @@ Item {
                     Row {
                         anchors.centerIn: parent
                         spacing: Theme.s
-                        IconButton { anchors.verticalCenter: parent.verticalCenter; side: 42; glyph: "\ue892"; text: "Previous video"; keys: "Up"; onVideo: true; enabled: player.place > 0; onClicked: player.step(-1) }
-                        IconButton { side: 52; main: true; glyph: player.playing ? "\uf8ae" : "\uf5b0"; text: player.playing ? "Pause" : "Play"; keys: "Space"; onClicked: player.toggle() }
-                        IconButton { anchors.verticalCenter: parent.verticalCenter; side: 42; glyph: "\ue893"; text: "Next video"; keys: "Down"; onVideo: true; enabled: player.place < videos.count - 1; onClicked: player.step(1) }
+                        IconButton { anchors.verticalCenter: parent.verticalCenter; side: 42; glyph: "\ue892"; text: "Previous one"; keys: "Up"; onVideo: true; enabled: player.place > 0; onClicked: player.step(-1) }
+                        IconButton { visible: player.pictures.length > 1; anchors.verticalCenter: parent.verticalCenter; side: 42; main: true; glyph: "\ue76b"; text: "Previous picture"; keys: "Left"; onVideo: true; onClicked: player.turn(-1) }
+                        IconButton { visible: player.pictures.length > 1; anchors.verticalCenter: parent.verticalCenter; side: 42; main: true; glyph: "\ue76c"; text: "Next picture"; keys: "Right"; onVideo: true; onClicked: player.turn(1) }
+                        IconButton { visible: !player.still; side: 52; main: true; glyph: player.playing ? "\uf8ae" : "\uf5b0"; text: player.playing ? "Pause" : "Play"; keys: "Space"; onClicked: player.toggle() }
+                        IconButton { anchors.verticalCenter: parent.verticalCenter; side: 42; glyph: "\ue893"; text: "Next one"; keys: "Down"; onVideo: true; enabled: player.place < videos.count - 1; onClicked: player.step(1) }
                     }
                     Row {
                         anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                         spacing: Theme.xs
                         IconButton {
+                            visible: !player.still
                             glyph: "\uec4a"; text: `Speed: ${media.playbackRate}×`; onVideo: true; checked: media.playbackRate !== 1; busy: speeds.visible
                             onClicked: speeds.open()
                             CandyMenu {
@@ -257,8 +286,8 @@ Item {
                                 }
                             }
                         }
-                        IconButton { glyph: player.repeat ? "\ue8ed" : "\ue8ee"; text: player.repeat ? "Repeats this video. Press to play the next one instead" : "Plays the next video. Press to repeat this one instead"; keys: "R"; onVideo: true; checked: player.repeat; onClicked: player.repeat = !player.repeat }
-                        IconButton { glyph: "\ue946"; text: "About this video"; keys: "I"; onVideo: true; checked: player.info; onClicked: player.info = !player.info }
+                        IconButton { visible: !player.still; glyph: player.repeat ? "\ue8ed" : "\ue8ee"; text: player.repeat ? "Repeats this video. Press to play the next one instead" : "Plays the next video. Press to repeat this one instead"; keys: "R"; onVideo: true; checked: player.repeat; onClicked: player.repeat = !player.repeat }
+                        IconButton { glyph: "\ue946"; text: "About this one"; keys: "I"; onVideo: true; checked: player.info; onClicked: player.info = !player.info }
                         IconButton { glyph: player.full ? "\ue73f" : "\ue740"; text: player.full ? "Leave full screen" : "Full screen"; keys: "F"; onVideo: true; onClicked: player.fullWanted(!player.full) }
                     }
                 }
@@ -319,6 +348,7 @@ Item {
                 }
                 Fact { name: "Downloaded"; value: Theme.when(panel.about.finished_at) }
                 Fact { name: "File"; value: panel.about.present === false ? "No longer in the archive folder" : panel.about.size ? `${Theme.megabytes(panel.about.size)}` : "" }
+                Fact { name: "Note"; value: panel.about.error || "" }
                 Fact { name: "Backup"; value: panel.about.backup || "" }
                 Column {
                     spacing: Theme.s

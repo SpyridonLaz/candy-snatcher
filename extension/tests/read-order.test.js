@@ -90,6 +90,6 @@ test("an import batch reaches the hub with its reading", async () => {
   assert.deepEqual(bg.posted(), [{ site: "facebook", items: ITEMS, read }]);
 });
 
-test("the extension that sends the order is version 0.2.1", () => {
-  assert.equal(JSON.parse(source("manifest.json")).version, "0.2.1");
+test("the extension that sends the order is version 0.3.0", () => {
+  assert.equal(JSON.parse(source("manifest.json")).version, "0.3.0");
 });

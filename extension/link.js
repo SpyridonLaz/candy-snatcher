@@ -12,6 +12,7 @@ async function connect() {
   let pulse = 0;
   mine.onopen = () => {
     mine.send(JSON.stringify({ token, version: chrome.runtime.getManifest().version }));
+    forgetBrokenRun().catch(() => {});
     pulse = setInterval(() => mine.send("{}"), 20000); // also keeps this worker awake
   };
   mine.onmessage = ({ data }) => {
@@ -25,7 +26,9 @@ async function connect() {
 const ORDERS = {
   check: () => check(true),
   import: () => startImport(),
+  pictures: () => gatherPictures(),
   stop: async () => {
+    stopGathering = true;
     const importTab = await activeImport();
     if (importTab) await chrome.tabs.sendMessage(importTab, { type: "stop-import" });
   },

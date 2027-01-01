@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 
@@ -13,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
-from . import __version__, facebook, files, snatch
+from . import __version__, facebook, files, photos, snatch
 from .access import Access
 from .library import Library
 from .link import Link
@@ -168,6 +169,32 @@ def create_app(
             library.order_saves(facebook.SITE, listed, min(at / 1000, now))
 
     @extension_only
+    async def posts(request: Request) -> Response:
+        """Saved posts whose pictures the browser should look up."""
+        found = await run_in_threadpool(library.posts_to_read)
+        return JSONResponse({"posts": [{"key": row["site_id"], "url": row["source_url"]} for row in found]})
+
+    @extension_only
+    async def post_pictures(request: Request) -> Response:
+        """What the browser found in one of them."""
+        data = await read_json(request)
+        key, found = data.get("key"), data.get("pictures")
+        if not isinstance(key, str) or not isinstance(found, list):
+            raise Refused(400, "Expected a post and its pictures.")
+        if data.get("read") is not True:
+            library.no_pictures(key, "This post could not be read. It may be deleted, or not shared with you.")
+            return JSONResponse({"state": "unreadable"})
+        pictures = photos.sort_out(found)
+        if not pictures:
+            library.no_pictures(key, "No pictures were found in this post.")
+            return JSONResponse({"state": "none"})
+        creator_url = data.get("creator_url")
+        creator_url = creator_url if isinstance(creator_url, str) and re.fullmatch(r"https://www\.facebook\.com/[\w.%/-]{1,200}", creator_url) else ""
+        new = library.want_pictures(key, photos.request_for(pictures, text(data.get("creator"), 200), creator_url, data.get("whole") is not False))
+        worker.wake()
+        return JSONResponse({"state": "added" if new else "known"})
+
+    @extension_only
     async def snatch_video(request: Request) -> Response:
         data = await read_json(request)
         title = text(data.get("title"), 300)
@@ -232,6 +259,8 @@ def create_app(
             Route("/ext/pair", pair, methods=["POST"]),
             Route("/ext/ping", ping),
             Route("/ext/items", add_items, methods=["POST"]),
+            Route("/ext/posts", posts),
+            Route("/ext/pictures", post_pictures, methods=["POST"]),
             Route("/ext/report", report, methods=["POST"]),
             Route("/ext/show", show_window, methods=["POST"]),
             Route("/ext/snatch", snatch_video, methods=["POST"]),

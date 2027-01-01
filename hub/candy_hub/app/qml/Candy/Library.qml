@@ -39,7 +39,7 @@ Item {
         spacing: Theme.m
         Rectangle { visible: library.collection > 0; width: 20; height: 20; radius: 7; color: Theme.candy(library.collection || 1) }
         Text {
-            text: library.collection ? library.chosen?.name ?? "" : library.site ? library.group?.name ?? library.site : "All videos"
+            text: library.collection ? library.chosen?.name ?? "" : library.site ? library.group?.name ?? library.site : "Everything"
             textFormat: Text.PlainText
             font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text
             elide: Text.ElideRight; Layout.maximumWidth: Math.max(100, library.width - (sizer.visible ? 700 : 480))
@@ -82,7 +82,7 @@ Item {
             id: sizer
             implicitWidth: 96
             knob: true
-            visible: library.width > 720
+            visible: library.width > 840
             from: 140; to: 340
             Accessible.name: "Picture size"
             onMoved: library.tile = value
@@ -147,7 +147,7 @@ Item {
     }
     Empty {
         visible: videos.loaded && videos.count === 0 && hub.state.archive !== "" && search.text === ""
-        glyph: "\ue714"; title: "No videos yet"
+        glyph: "\ue714"; title: "Nothing here yet"
         advice: "Open a page with a video and press Snatch in the browser extension, or save a video on Facebook. It shows up here."
     }
     Empty {

@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import burrow, config, facebook, files, snatch
+from . import burrow, config, facebook, files, photos, snatch
 from .downloader import (
     ConnectionProblem, DownloadProblem, GiveUp, NEEDS_LOGIN, NeedsLogin, RateLimited, Stopped, answers, download, online, write_details,
 )
@@ -24,12 +24,14 @@ UNREACHABLE = ("archive-missing", "The archive folder can't be reached. Is the d
 
 
 class Worker:
-    def __init__(self, library: Library, download_fn=download, details_fn=write_details, online_fn=online, answers_fn=answers):
+    def __init__(self, library: Library, download_fn=download, details_fn=write_details, online_fn=online, answers_fn=answers,
+                 picture_fn=photos.fetch):
         self.library = library
         self._download = download_fn
         self._write_details = details_fn
         self._online = online_fn
         self._answers = answers_fn
+        self._fetch_picture = picture_fn
         self.logins = snatch.Logins()
         self.ask_login = lambda site: None  # asks the browser for a login, when one is connected
         self._stop = threading.Event()
@@ -207,6 +209,9 @@ class Worker:
         self._progress(None)
 
     def _fetch(self, item: dict, archive: Path) -> None:
+        if post := photos.wanted(item):
+            self._fetch_pictures(item, post, archive)
+            return
         job = snatch.job_for(item)
         if stored := files.find_stored(archive, job.folder, job.tag):
             log.info("Item %s was already in the archive", item["id"])
@@ -255,6 +260,42 @@ class Worker:
             creator_url=result.creator_url,
         )
         log.info("Saved item %s", item["id"])
+
+    def _fetch_pictures(self, item: dict, post: dict, archive: Path) -> None:
+        folder = files.partial_dir(archive, item["id"])
+        title, date = item["title"] or "Post", time.strftime("%Y-%m-%d")
+        pictures = post["pictures"]
+        done: list[tuple[str, int, str]] = []
+        bad: GiveUp | None = None
+        for number, picture in enumerate(pictures, 1):
+            self._progress((number - 1) * 100 / len(pictures))
+            tag = photos.tag(item, picture["id"])
+            # Already here from a try that was cut off.
+            target = files.find_stored(archive, facebook.FOLDER, tag, files.JPG)
+            if target is None:
+                raw, jpg, finished = folder / f"{number}.raw", folder / f"{number}.jpg", folder / f"finished-{number}.jpg"
+                try:
+                    self._fetch_picture(picture["url"], raw, self._keep_going)
+                    if photos.is_jpg(raw):
+                        jpg = raw
+                    else:
+                        photos.to_jpg(raw, jpg)
+                except photos.BadPicture as problem:
+                    log.warning("A picture of item %s was left out: %s", item["id"], problem)
+                    bad = problem
+                    continue
+                photos.write_details(jpg, finished, title=title, creator=post["creator"], link=item["source_url"], photo=picture["id"])
+                target = files.store(finished, archive, facebook.FOLDER, post["creator"], date, title, tag)
+            done.append((str(target), target.stat().st_size, files.sha256(target, self._keep_going)))
+        if not done:  # trying again would not help, so it goes back to the list with the reason
+            self.library.fail(item["id"], str(bad))
+            self.library.no_pictures(item["site_id"], str(bad))
+            return
+        self.library.finish_pictures(
+            item["id"], title=title, creator=post["creator"], creator_url=post["creator_url"], files=done,
+            note=photos.INCOMPLETE if bad or not post.get("whole", True) else "",
+        )
+        log.info("Saved %s pictures of item %s", len(done), item["id"])
 
     def _copy_library(self, archive: Path) -> None:
         """At most once a week per archive, and only after changes: Bit Burrow keeps every version it sees."""

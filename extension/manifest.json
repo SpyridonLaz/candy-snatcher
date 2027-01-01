@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Candy Snatcher",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3QDvyDnSftrkLPbLQ8bSnaIoGxtm+GPV06dPKcLHmyIpoR++JPdGI1YprYuR80WH+rPfWrf0nSbA0FiqBa9dmzE4fhvCug1fDFeQT9kQn3iCGjw/oBXDbYefS3VQ5CqcKP/u13aupjbJk9v/8L1T2buRNjwyzNpWhpn5qVo1TSgHJibLNQU9j3IGh0rTXjSdYwtgCoicjRLE4VqRoednxwLStfNoI3EV5GeB/IuXSixCcnG2EWNE6rcNf4zPzOQH2BJWKb9+qsdDVJEmiLJc4lPdwZZvo4PrMWVBfoOa+ZRmekxxKF96T418kcnn+HHaFU10HxkvYgcc67Q1uROD2wIDAQAB",
   "description": "Snatches the video you are looking at, and what you saved on Facebook, into Candy Snatcher on this PC.",
   "minimum_chrome_version": "120",

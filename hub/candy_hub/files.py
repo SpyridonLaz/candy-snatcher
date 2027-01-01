@@ -22,6 +22,7 @@ MAX_ARCHIVE = 120  # leaves room for the creator, title and id
 _FORBIDDEN = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?", re.IGNORECASE)
 _VIDEO = r"\.(mp4|mkv|webm)"
+JPG = r"\.jpg"
 _REMOTE_DRIVE = 4
 _REPARSE_POINT = 0x400
 
@@ -123,9 +124,9 @@ def sha256(path: Path, keep_going: Callable[[], None] = lambda: None) -> str:
     return digest.hexdigest()
 
 
-def find_stored(archive: Path, site: str, tag: str) -> Path | None:
+def find_stored(archive: Path, site: str, tag: str, kinds: str = _VIDEO) -> Path | None:
     """A complete video with this tag that is already in the archive, e.g. from just before a crash."""
-    ours = re.compile(rf".*{re.escape(f'[{tag}]')}( \(\d+\))?{_VIDEO}", re.IGNORECASE | re.DOTALL)
+    ours = re.compile(rf".*{re.escape(f'[{tag}]')}( \(\d+\))?{kinds}", re.IGNORECASE | re.DOTALL)
     for path in sorted((archive / site).glob(f"*/*{glob.escape(f'[{tag}]')}*")):
         if ours.fullmatch(path.name) and path.is_file() and path.stat().st_size > 0:
             return path

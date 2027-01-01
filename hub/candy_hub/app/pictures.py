@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtQml import QQmlImageProviderBase
 from PySide6.QtQuick import QQuickImageProvider
 
@@ -23,7 +23,9 @@ QUIETLY = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELO
 
 
 def grab(video: Path, target: Path, seconds: float) -> bool:
-    """Saves the frame at that moment. False when ffmpeg can't read one."""
+    """Saves the frame at that moment, or a small copy of a picture. False when there is none."""
+    if video.suffix.lower() == ".jpg":
+        return shrink(video, target)
     ffmpeg = config.find_ffmpeg()
     if ffmpeg is None:
         return False
@@ -40,6 +42,26 @@ def grab(video: Path, target: Path, seconds: float) -> bool:
         os.replace(working, target)
         return True
     except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        working.unlink(missing_ok=True)
+
+
+def shrink(picture: Path, target: Path) -> bool:
+    reader = QImageReader(str(picture))
+    reader.setAutoTransform(True)
+    image = reader.read()
+    if image.isNull():
+        return False
+    if image.width() > WIDTH:
+        image = image.scaledToWidth(WIDTH, Qt.TransformationMode.SmoothTransformation)
+    working = target.with_name(f"{target.stem}-{threading.get_ident()}.part.jpg")
+    try:
+        if not image.save(str(working), "JPG", 88):
+            return False
+        os.replace(working, target)
+        return True
+    except OSError:
         return False
     finally:
         working.unlink(missing_ok=True)

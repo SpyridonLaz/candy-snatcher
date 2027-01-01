@@ -100,13 +100,13 @@ def test_a_click_on_the_name_in_the_player_does_not_pause(qapp, desktop, filled,
 
 # the sidebar
 def test_the_sidebar_lists_the_site_with_its_collection(desktop):
-    assert entries(desktop)[:3] == ["All videos", "Facebook", "Cooking"]
+    assert entries(desktop)[:3] == ["Everything", "Facebook", "Cooking"]
 
 
 def test_a_click_on_a_site_shows_its_videos(qapp, desktop):
     click(qapp, desktop, entry(desktop, "Facebook"))
     assert desktop.window.property("site") == "facebook" and desktop.window.property("collection") == 0
-    assert entry(desktop, "Facebook").property("checked") and not entry(desktop, "All videos").property("checked")
+    assert entry(desktop, "Facebook").property("checked") and not entry(desktop, "Everything").property("checked")
 
 
 def test_the_chevron_folds_and_unfolds_without_choosing_the_site(qapp, desktop):

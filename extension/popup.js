@@ -24,11 +24,11 @@ async function show() {
   if (first) look();
   $("blocked").hidden = !state.blocked;
   $("check").disabled = state.busy || state.importing;
-  $("check").textContent = state.busy && !state.starting ? "Checking…" : "Check for new saves";
+  $("check").textContent = state.gathering ? "Saving pictures…" : state.busy && !state.starting ? "Checking…" : "Check for new saves";
   $("import").hidden = state.importing;
   $("import").disabled = state.busy;
   $("import").textContent = state.starting ? "Starting import…" : "Import everything";
-  $("stop").hidden = !state.importing;
+  $("stop").hidden = !state.importing && !state.gathering;
   $("last").textContent = state.last ? `${time(state.last.at)}: ${state.last.text}` : "Not checked yet.";
   $("last").classList.toggle("bad", state.last?.kind === "problem");
   $("next").textContent = state.blocked ? "" : state.next ? `Next check: ${time(state.next)}` : "";

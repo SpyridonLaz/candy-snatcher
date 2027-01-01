@@ -37,7 +37,7 @@ Rectangle {
         }
         NavItem {
             Layout.fillWidth: true
-            glyph: "\ue714"; text: "All videos"; count: sidebar.counts.done
+            glyph: "\ue714"; text: "Everything"; count: sidebar.counts.done
             checked: sidebar.place === "library" && sidebar.collection === 0 && sidebar.site === ""
             onClicked: sidebar.chosen("library", 0, "")
         }

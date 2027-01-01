@@ -233,7 +233,7 @@ async function status() {
   }
   return {
     paired: Boolean((await remembered("token")).token),
-    busy, starting, importing: Boolean(importTab), imported: Boolean(imported), blocked: Boolean(blocked), last, counts, problem, next: alarm?.scheduledTime || null,
+    busy, starting, gathering, importing: Boolean(importTab), imported: Boolean(imported), blocked: Boolean(blocked), last, counts, problem, next: alarm?.scheduledTime || null,
   };
 }
 
@@ -260,6 +260,7 @@ const POPUP = {
   async check() { check(true); },
   async import() { await startImport(); },
   async stop() {
+    stopGathering = true;
     const importTab = await activeImport();
     if (importTab) await chrome.tabs.sendMessage(importTab, { type: "stop-import" });
   },
@@ -313,4 +314,4 @@ async function prepare() {
 chrome.runtime.onInstalled.addListener(prepare);
 chrome.runtime.onStartup.addListener(prepare);
 
-importScripts("rank.js", "media.js", "link.js"); // last: they use what is defined above
+importScripts("rank.js", "media.js", "pictures.js", "link.js"); // last: they use what is defined above
