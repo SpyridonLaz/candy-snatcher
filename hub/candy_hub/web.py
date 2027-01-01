@@ -21,6 +21,7 @@ from .worker import Worker
 
 MAX_BODY = 1024 * 1024
 MAX_ITEMS = 500
+MAX_LIST = 5000
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
@@ -115,11 +116,12 @@ def create_app(
         if not isinstance(found, list) or len(found) > MAX_ITEMS:
             raise Refused(400, f"Expected a list of at most {MAX_ITEMS} items.")
         library.set("last_client", str(access.client_of(request.headers["authorization"].partition(" ")[2]) or 0))
-        return JSONResponse(await run_in_threadpool(save_items, found))
+        return JSONResponse(await run_in_threadpool(save_items, found, data.get("read")))
 
-    def save_items(found: list) -> dict:
+    def save_items(found: list, read: object) -> dict:
         result = {"added": 0, "known": 0, "unsupported": 0, "ignored": 0}
         collections: dict[str, tuple[str, list[str]]] = {}
+        fresh: list[str] = []
         for entry in found:
             entry = entry if isinstance(entry, dict) else {}
             title = text(entry.get("title"), 300)
@@ -133,15 +135,37 @@ def create_app(
             else:
                 result["ignored"] += 1
                 continue
+            if new:
+                fresh.append(site_id)
             collection = entry.get("collection")
             if isinstance(collection, dict) and facebook.is_collection_id(collection.get("id")):
                 if name := text(collection.get("name"), 200):
                     collections.setdefault(collection["id"], (name, []))[1].append(site_id)
         for collection_id, (name, site_ids) in collections.items():
             library.file_under(facebook.SITE, collection_id, name, site_ids)
+        remember_order(fresh, read)
         if result["added"]:
             worker.wake()
         return result
+
+    full_list: dict[str, object] = {"at": None, "ids": set()}  # of the import that runs now
+
+    def remember_order(fresh: list[str], read: object) -> None:
+        """read: {at, list} with the keys (id or address) of the list so far, newest save first. at: when the reading began, in ms.
+        For a collection also {collection: true, whole}. whole: the full list was read to its end before."""
+        now = time.time()
+        read = read if isinstance(read, dict) else {}
+        at, keys = read.get("at"), read.get("list")
+        if type(at) not in (int, float) or not 0 < at < 1e14 or not isinstance(keys, list) or len(keys) > MAX_LIST:
+            library.order_saves(facebook.SITE, fresh, now)  # an extension from before this existed
+            return
+        listed = [site_id for key in keys if (site_id := key if facebook.is_video_id(key) else facebook.link_id(key))]
+        if read.get("collection") is True:
+            whole = read.get("whole") is True and full_list["at"] == at
+            library.slot_in(facebook.SITE, listed, full_list["ids"] if whole else None)
+        else:
+            full_list.update(at=at, ids=set(listed))
+            library.order_saves(facebook.SITE, listed, min(at / 1000, now))
 
     @extension_only
     async def snatch_video(request: Request) -> Response:

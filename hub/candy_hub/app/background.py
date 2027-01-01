@@ -16,7 +16,7 @@ class Background(QObject):
 
     def __init__(self):
         super().__init__()
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="window")
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="window")
         self._finished.connect(lambda then, result: then(result))  # runs in the window's thread
 
     def run(

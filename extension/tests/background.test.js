@@ -10,7 +10,10 @@ test("check reads Saved in a background tab, sends the items and closes the tab"
   const bg = loadBackground();
   await bg.context.check(false);
   assert.deepEqual(bg.calls.created, [{ url: "https://www.facebook.com/saved", active: false }]);
-  assert.deepEqual(bg.posted(), [{ site: "facebook", items: ITEMS }]);
+  const [{ read, ...sent }] = bg.posted();
+  assert.deepEqual(sent, { site: "facebook", items: ITEMS });
+  assert.deepEqual([...read.list], ITEMS.map((item) => item.id || item.url));
+  assert.ok(read.at > 0);
   assert.deepEqual(bg.calls.removed, [1]);
   assert.equal(bg.reports()[0].text, "Checked the newest items in Facebook Saved: 1 new video. Older items and collections are not read yet. Use Import everything.");
   assert.equal(bg.session.checkTab, undefined);

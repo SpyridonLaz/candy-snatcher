@@ -6,6 +6,7 @@ Library 1.0 Library.qml
 Tile 1.0 Tile.qml
 Player 1.0 Player.qml
 Downloads 1.0 Downloads.qml
+CreatorName 1.0 CreatorName.qml
 DownloadRow 1.0 DownloadRow.qml
 Preferences 1.0 Preferences.qml
 NowSaving 1.0 NowSaving.qml
@@ -19,6 +20,7 @@ Meter 1.0 Meter.qml
 NavItem 1.0 NavItem.qml
 Press 1.0 Press.qml
 Range 1.0 Range.qml
+RenameBox 1.0 RenameBox.qml
 Scroll 1.0 Scroll.qml
 SearchField 1.0 SearchField.qml
 Section 1.0 Section.qml

@@ -15,6 +15,7 @@ from .background import Background
 
 class Bridge(QObject):
     stateChanged = Signal()
+    groupsChanged = Signal()  # apart from the state, which changes every second during a download
     detailsChanged = Signal()
     libraryChanged = Signal()  # a video was added, finished or filed
     said = Signal(str, bool)  # a short message for the user; True: something went wrong
@@ -27,10 +28,12 @@ class Bridge(QObject):
         self._state = self._tidy(hub.state())
         self._details: dict = {}
         self._asking = False
+        self._seeking: set[int] = set()  # videos whose creator is being looked up
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.look)
 
     state = Property("QVariantMap", lambda self: self._state, notify=stateChanged)
+    groups = Property("QVariantList", lambda self: self._state["groups"], notify=groupsChanged)
     details = Property("QVariantMap", lambda self: self._details, notify=detailsChanged)
     settingsFile = Property(QUrl, lambda self: QUrl.fromLocalFile(str(config.data_dir() / "window.ini")), constant=True)
 
@@ -66,8 +69,11 @@ class Bridge(QObject):
             state = self._tidy(state)
             if state != self._state:
                 moved = state["version"] != self._state["version"] or state["counts"] != self._state["counts"]
+                regrouped = state["groups"] != self._state["groups"]
                 self._state = state
                 self.stateChanged.emit()
+                if regrouped:
+                    self.groupsChanged.emit()
                 if moved:
                     self.libraryChanged.emit()
 
@@ -114,6 +120,36 @@ class Bridge(QObject):
         if link.startswith(("https://", "http://")):
             QDesktopServices.openUrl(QUrl(link))
 
+    @Slot(int)
+    def openCreator(self, item_id: int) -> None:
+        """Opens the page of who posted the video. It may have to be looked up first."""
+        if item_id in self._seeking:
+            return
+        if len(self._seeking) >= 2:  # leaves room for the rest of the window
+            self.said.emit("Two creators are still being looked up. Try again in a moment.", True)
+            return
+        self._seeking.add(item_id)
+        self.said.emit("Opening the creator's page…", False)
+
+        def then(url: str) -> None:
+            self._seeking.discard(item_id)
+            self.openLink(url)
+
+        def failed(error: object) -> None:
+            self._seeking.discard(item_id)
+            self.said.emit(self._reason(error), True)
+
+        self._background.run(lambda: self._hub.creator_page(item_id), then, failed)
+
+    # own names in the sidebar; an empty one brings the site's name back
+    @Slot(int, str)
+    def nameCollection(self, collection_id: int, name: str) -> None:
+        self._do(lambda: self._hub.name_collection(collection_id, name))
+
+    @Slot(str, str)
+    def nameSite(self, site: str, name: str) -> None:
+        self._do(lambda: self._hub.name_site(site, name))
+
     @Slot(str)
     def copyLink(self, link: str) -> None:
         self.copyText(link, "Link copied")
@@ -147,6 +183,21 @@ class Bridge(QObject):
     @Slot()
     def retryAll(self) -> None:
         self._do(self._hub.retry_all)
+
+    @Slot(int)
+    def skip(self, item_id: int) -> None:
+        self._do(lambda: self._hub.skip(item_id), lambda _: self.said.emit("Removed. It is under Skipped if you want it back.", False))
+
+    @Slot()
+    def skipFailed(self) -> None:
+        self._do(
+            self._hub.library.skip_failed,
+            lambda count: self.said.emit(f"{count} removed. They are under Skipped if you want them back.", False),
+        )
+
+    @Slot(int)
+    def bringBack(self, item_id: int) -> None:
+        self._do(lambda: self._hub.bring_back(item_id))
 
     # settings
     @Slot(QUrl)

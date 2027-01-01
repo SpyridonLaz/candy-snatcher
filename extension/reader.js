@@ -11,6 +11,7 @@
   const QUIET_ROUNDS_EMPTY = 7; // the same, for a list that has shown nothing yet: it may just be slow
   const WAIT = 20; // seconds to wait for Facebook after pressing something
   const STALLED_ROUNDS = 30; // rounds with the loading mark but nothing new before we give up on a list
+  const LIST = 3000; // how much of the list goes along with every step, to stay below the hub's limits
   const LEFT = "The tab left the Saved page. Run the import again.";
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const list = () => document.querySelector('[role="main"]');
@@ -71,6 +72,8 @@
     found = new Set();
     named = new Map(); // collections named on the items: id -> name
     unread = []; // names of lists that could not be read to the end
+    began = Date.now();
+    whole = false; // the full list was read to its end
     read = 0; // collections read to the end
     empty = []; // names of the collections among them without any item
     marked = false; // whether the loading mark was ever seen
@@ -115,7 +118,12 @@
         const fresh = (missing ? [] : CandyParse.collect(list())).filter((item) => !sent.has(keyOf(item))).slice(0, 500);
         if (fresh.length) {
           const items = collection ? fresh.map((item) => ({ ...item, collection: { id: collection.id, name: collection.name } })) : fresh;
-          const answer = await chrome.runtime.sendMessage({ type: "import-items", items });
+          const answer = await chrome.runtime.sendMessage({
+            // The list so far, so the hub knows what was saved before what.
+            type: "import-items", items, read: {
+              at: this.began, list: [...sent, ...fresh.map(keyOf)].slice(-LIST), ...(collection ? { collection: true, whole: this.whole } : {}),
+            },
+          });
           if (!answer?.ok) return answer?.error || "The hub did not answer.";
           for (const item of fresh) {
             sent.add(keyOf(item));
@@ -201,6 +209,7 @@
       let outcome = await this.readList("Reading all saved items.");
       if (outcome === "stalled") this.unread.push("the full list");
       else if (outcome !== "done") return outcome;
+      else this.whole = this.found.size <= LIST;
 
       await this.showAllCollections();
       if (this.ended()) return this.ended();

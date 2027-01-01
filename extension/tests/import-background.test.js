@@ -193,7 +193,8 @@ test("check: a tab closed after the page was read still delivers the items", asy
     return result;
   };
   await bg.context.check(false);
-  assert.deepEqual(bg.posted(), [{ site: "facebook", items: ITEMS }]);
+  assert.deepEqual(bg.posted().map(({ read, ...sent }) => sent), [{ site: "facebook", items: ITEMS }]);
+  assert.deepEqual([...bg.posted()[0].read.list], ITEMS.map((item) => item.id || item.url));
   assert.equal(bg.local.last.kind, "check");
   assert.equal(bg.session.checkTab, undefined);
 });

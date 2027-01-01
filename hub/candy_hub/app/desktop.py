@@ -88,7 +88,7 @@ class Desktop:
         self.bridge = Bridge(hub, self.background)
         self.lists = {
             name: VideoList(hub.library, self.background, status)
-            for name, status in {"videos": "done", "queued": "queued", "failed": "failed", "unsupported": "unsupported"}.items()
+            for name, status in {"videos": "done", "queued": "queued", "failed": "failed", "unsupported": "unsupported", "skipped": "skipped"}.items()
         }
         self.bridge.libraryChanged.connect(self.pictures.fill)
 

@@ -252,6 +252,7 @@ class Worker:
             size=target.stat().st_size,
             duration=result.duration,
             sha256=digest,
+            creator_url=result.creator_url,
         )
         log.info("Saved item %s", item["id"])
 

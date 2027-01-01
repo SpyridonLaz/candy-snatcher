@@ -68,7 +68,7 @@ Item {
                 width: parent.width; text: tile.title; strong: true; color: Theme.glassInk; font.pixelSize: 13
                 maximumLineCount: 2; elide: Text.ElideRight
             }
-            Label { width: parent.width; text: tile.creator; color: Theme.glassSoft; font.pixelSize: Theme.small; maximumLineCount: 1; elide: Text.ElideRight; visible: text !== "" }
+            CreatorName { width: parent.width; itemId: tile.itemId; text: tile.creator; color: Theme.glassSoft; font.pixelSize: Theme.small }
         }
         Text {
             anchors { right: parent.right; top: parent.top; margins: Theme.s }

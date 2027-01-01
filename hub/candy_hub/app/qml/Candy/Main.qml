@@ -10,6 +10,7 @@ Window {
 
     property string place: "library"   // library, downloads or settings
     property int collection: 0         // 0: all videos
+    property string site: ""           // all videos of one site
     property int before: Window.Windowed
 
     readonly property bool full: visibility === Window.FullScreen
@@ -19,7 +20,8 @@ Window {
         else if (before === Window.Maximized) showMaximized()
         else showNormal()
     }
-    function go(where, which) {
+    function go(where, which, group) {
+        site = group || ""
         collection = which || 0
         place = where
         if (where === "library") library.focusGrid()
@@ -37,6 +39,7 @@ Window {
         property alias height: window.height
         property alias tile: library.tile
         property alias sort: library.sort
+        property alias folded: sidebar.folded
         property alias volume: player.volume
         property alias repeat: player.repeat
     }
@@ -48,7 +51,8 @@ Window {
         enabled: !player.visible     // clicks go through to what lies behind
         place: window.place
         collection: window.collection
-        onChosen: (where, which) => window.go(where, which)
+        site: window.site
+        onChosen: (where, which, group) => window.go(where, which, group)
     }
     Item {
         enabled: !player.visible
@@ -58,6 +62,7 @@ Window {
             anchors.fill: parent
             visible: window.place === "library"
             collection: window.collection
+            site: window.site
             quiet: player.visible
             onOpened: (itemId) => player.show(itemId)
             onNeedsFolder: window.go("settings")
@@ -79,12 +84,12 @@ Window {
         function onSaid(text, bad) { toast.say(text, bad) }
         function onLibraryChanged() {
             videos.refresh(library.atTop && !player.visible)
-            queued.refresh(true); failed.refresh(true); unsupported.refresh(true)
+            queued.refresh(true); failed.refresh(true); unsupported.refresh(true); skipped.refresh(true)
         }
     }
-    Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.collection); library.focusSearch() } }
+    Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.collection, window.site); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+1"; enabled: !player.visible; onActivated: window.go("library") }
     Shortcut { sequence: "Ctrl+2"; enabled: !player.visible; onActivated: window.go("downloads") }
     Shortcut { sequence: "Ctrl+3"; enabled: !player.visible; onActivated: window.go("settings") }
-    Component.onCompleted: { queued.show("", 0, "newest"); failed.show("", 0, "newest"); unsupported.show("", 0, "newest") }
+    Component.onCompleted: { queued.show("", 0, "newest"); failed.show("", 0, "newest"); unsupported.show("", 0, "newest"); skipped.show("", 0, "newest") }
 }

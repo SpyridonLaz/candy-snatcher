@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import bisect
 import json
 import secrets
 import sqlite3
 import threading
 import time
 import unicodedata
+import zlib
 from pathlib import Path
 from typing import Callable
 
@@ -40,6 +42,9 @@ CREATE TABLE IF NOT EXISTS items (
     added_at    REAL NOT NULL,
     finished_at REAL,
     request     TEXT NOT NULL DEFAULT '',
+    saved_order REAL,
+    creator_url TEXT NOT NULL DEFAULT '',
+    skipped     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (site, site_id)
 );
 CREATE INDEX IF NOT EXISTS items_by_status ON items (status, next_try_at, id);
@@ -48,7 +53,12 @@ CREATE TABLE IF NOT EXISTS collections (
     site    TEXT NOT NULL,
     site_id TEXT NOT NULL,
     name    TEXT NOT NULL,
+    label   TEXT NOT NULL DEFAULT '',
     UNIQUE (site, site_id)
+);
+CREATE TABLE IF NOT EXISTS site_labels (
+    site  TEXT PRIMARY KEY,
+    label TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS item_collections (
     item_id       INTEGER NOT NULL REFERENCES items (id),
@@ -57,11 +67,40 @@ CREATE TABLE IF NOT EXISTS item_collections (
 ) WITHOUT ROWID;
 """
 
+# Sites don't tell when something was saved, only in which order. saved_order puts that order on the clock:
+# around the moment the item was first seen in the list. Higher is saved later.
+STEP = 0.01
+TINY = 0.000002  # closer than this, a REAL can't tell two moments apart
+SAVED = "COALESCE(saved_order, added_at)"
+
+# The site an item is grouped under: videos from other pages carry theirs in the request.
+SITE_OF = "CASE WHEN items.site='web' AND json_valid(request) THEN COALESCE(json_extract(request, '$.site'), 'web') ELSE items.site END"
+SITE_NAMES = {"facebook": "Facebook", "web": "Other sites"}
+SHOWN = "COALESCE(NULLIF(collections.label, ''), collections.name)"
+
 
 def plain(text: str) -> str:
     """For searching: no accents and no capitals, also in Greek."""
     letters = unicodedata.normalize("NFD", text or "")
     return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
+
+
+def _longest_falling(names: list[str], values: dict[str, float]) -> set[str]:
+    """The most names that can stay where they are: their values fall in this order. When equal, later names stay."""
+    ends: list[float] = []  # the best last value of a row of each length, negated
+    tails: list[str] = []
+    before: dict[str, str | None] = {}
+    for name in dict.fromkeys(names):
+        if name not in values:
+            continue
+        n = bisect.bisect_left(ends, -values[name])
+        before[name] = tails[n - 1] if n else None
+        ends[n:n + 1], tails[n:n + 1] = [-values[name]], [name]
+    found, name = set(), tails[-1] if tails else None
+    while name is not None:
+        found.add(name)
+        name = before[name]
+    return found
 
 
 class Library:
@@ -76,11 +115,48 @@ class Library:
         self._db.execute("PRAGMA journal_mode=WAL")
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
-            if "request" not in {row["name"] for row in self._db.execute("PRAGMA table_info(items)")}:
-                self._db.execute("ALTER TABLE items ADD COLUMN request TEXT NOT NULL DEFAULT ''")  # made before 2027
+            self._db.execute("BEGIN IMMEDIATE")  # all of it or nothing, when it is cut off
+            # made by an older version
+            self._add_column("items", "request", "TEXT NOT NULL DEFAULT ''")
+            self._add_column("items", "creator_url", "TEXT NOT NULL DEFAULT ''")
+            self._add_column("items", "skipped", "INTEGER NOT NULL DEFAULT 0")
+            self._add_column("collections", "label", "TEXT NOT NULL DEFAULT ''")
+            if self._add_column("items", "saved_order", "REAL"):
+                self._guess_order()
             self._db.execute("INSERT INTO settings VALUES ('library_id', ?) ON CONFLICT DO NOTHING", (secrets.token_hex(4),))
         self.id = self.get("library_id")
         self.release_interrupted()
+
+    def _add_column(self, table: str, name: str, kind: str) -> bool:
+        if name in {row["name"] for row in self._db.execute(f"PRAGMA table_info({table})")}:
+            return False
+        self._db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        return True
+
+    def _guess_order(self) -> None:
+        """The save order of Facebook items from before it was kept, until the next import reads the real one.
+
+        Lists are read from the newest save down. So a page that follows shortly after another holds older saves,
+        and the first page after a pause holds newer ones.
+        """
+        top, bottom, last, page, first_page = 0.0, 0.0, None, 0, True
+        for row in self._db.execute("SELECT id, added_at FROM items WHERE site='facebook' ORDER BY id").fetchall():
+            added = row["added_at"]
+            if last is None or added - last > 1800:
+                top, page = added, 0
+                bottom = bottom or added
+                first_page = True
+            elif added - last > 2:
+                first_page = False
+            last = added
+            if first_page:
+                order = top - page * STEP
+                page += 1
+                bottom = min(bottom, order)
+            else:
+                bottom -= STEP
+                order = bottom
+            self._db.execute("UPDATE items SET saved_order=? WHERE id=?", (order, row["id"]))
 
     def close(self) -> None:
         with self._lock:
@@ -160,14 +236,91 @@ class Library:
                 return "known"
             # Media addresses expire, so the fresh one replaces the old one.
             self._db.execute(
-                "UPDATE items SET status='queued', request=?, error='', attempts=0, next_try_at=0 WHERE id=?", (request, row["id"])
+                "UPDATE items SET status='queued', request=?, error='', attempts=0, next_try_at=0, skipped=0 WHERE id=?", (request, row["id"])
             )
             return "again"
+
+    def order_saves(self, site: str, site_ids: list[str], at: float) -> None:
+        """The site's list, or its first part, read at that moment: the newest save first.
+
+        Only items that are out of place move, so what was saved elsewhere in between keeps its place too.
+        """
+        self._put_in_order(site, site_ids, lambda placed: _longest_falling(site_ids, placed), at)
+
+    def slot_in(self, site: str, site_ids: list[str], full: set[str] | None = None) -> None:
+        """The same for a collection. The full list leaves some items out; those go next to their neighbours here.
+
+        full: everything in the full list, when it was read to the end. Without it every item that has a place stays.
+        """
+        self._put_in_order(site, site_ids, lambda placed: {one for one in placed if full is None or one in full}, None, lonely=full is not None)
+
+    def _put_in_order(self, site: str, site_ids: list[str], choose: Callable[[dict[str, float]], set[str]], top: float | None,
+                      lonely: bool = False) -> None:
+        """Items that choose() leaves out move right below the one before them, or above the first one that stays.
+        top: the moment for those at the top; None: just above. lonely: without any that stays, they go below everything else."""
+        with self._lock, self._db:
+            now = {}
+            for site_id in site_ids:
+                if row := self._db.execute("SELECT saved_order FROM items WHERE site=? AND site_id=?", (site, site_id)).fetchone():
+                    now[site_id] = row["saved_order"]
+            stay = choose({one: value for one, value in now.items() if value is not None})
+            if not stay and top is None and not lonely:
+                return  # nothing to hold on to yet
+            runs: list[tuple[str | None, list[str]]] = [(None, [])]  # the one that stays, and what follows it
+            for site_id in now:
+                if site_id in stay:
+                    runs.append((site_id, []))
+                else:
+                    runs[-1][1].append(site_id)
+            # Out of the way first, so they don't take up room themselves.
+            self._db.executemany(
+                "UPDATE items SET saved_order=NULL WHERE site=? AND site_id=?", [(site, one) for _, run in runs for one in run]
+            )
+            for anchor, run in runs:
+                if not run:
+                    continue
+                if anchor is not None:
+                    high = self._value(site, anchor)
+                    low = self._next(site, high, "MAX", "<")
+                else:
+                    first = self._value(site, runs[1][0]) if len(runs) > 1 else None
+                    if first is None and top is None:
+                        high = self._db.execute(
+                            "SELECT COALESCE(MIN(CASE WHEN site_id NOT IN (SELECT value FROM json_each(?)) THEN COALESCE(saved_order, added_at) END), "
+                            "MIN(added_at)) FROM items WHERE site=?", (json.dumps(run), site)).fetchone()[0]
+                        low = None
+                    elif top is not None and (first is None or top - len(run) * STEP > first):
+                        high, low = top + STEP, None
+                    else:
+                        low = first
+                        high = self._next(site, first, "MIN", ">") if top is None else None
+                        if high is not None:
+                            high = min(high, low + (len(run) + 1) * STEP)  # close to its neighbour
+                self._squeeze_in(site, run, high, low)
+
+    def _value(self, site: str, site_id: str) -> float:
+        return self._db.execute("SELECT saved_order FROM items WHERE site=? AND site_id=?", (site, site_id)).fetchone()[0]
+
+    def _next(self, site: str, value: float, which: str, side: str) -> float | None:
+        return self._db.execute(f"SELECT {which}(saved_order) FROM items WHERE site=? AND saved_order{side}?", (site, value)).fetchone()[0]
+
+    def _squeeze_in(self, site: str, run: list[str], high: float | None, low: float | None) -> None:
+        """Gives these items places below high and above low. One of the two may be open."""
+        places = len(run) + 1
+        if high is None:
+            high = low + places * STEP
+        gap = STEP if low is None else min(STEP, (high - low) / places)
+        if gap < TINY:  # no room left: everything older moves down a little
+            self._db.execute("UPDATE items SET saved_order=saved_order-? WHERE site=? AND saved_order<=?", (places * STEP, site, low))
+            gap = STEP
+        self._db.executemany(
+            "UPDATE items SET saved_order=? WHERE site=? AND site_id=?", [(high - (n + 1) * gap, site, one) for n, one in enumerate(run)]
+        )
 
     def retry_logins(self, reason: str) -> int:
         """Items that only waited for a login start again."""
         return self._write(
-            "UPDATE items SET status='queued', attempts=0, next_try_at=0 WHERE status IN ('queued', 'failed') AND error LIKE ? || '%'", (reason,)
+            "UPDATE items SET status='queued', attempts=0, next_try_at=0 WHERE status IN ('queued', 'failed') AND NOT skipped AND error LIKE ? || '%'", (reason,)
         ).rowcount
 
     def file_under(self, site: str, collection_id: str, name: str, site_ids: list[str]) -> None:
@@ -185,12 +338,37 @@ class Library:
             )
 
     def collections(self) -> list[dict]:
-        """Every collection that holds a saved video, with how many."""
+        """Every collection that holds a saved video, with how many. original: its name on the site."""
         return self._rows(
-            "SELECT collections.id, name, COUNT(*) AS count FROM collections "
+            f"SELECT collections.id, collections.site, {SHOWN} AS name, collections.name AS original, COUNT(*) AS count FROM collections "
             "JOIN item_collections ON collection_id=collections.id JOIN items ON items.id=item_id "
-            "WHERE status='done' GROUP BY collections.id ORDER BY plain(name)"
+            f"WHERE status='done' GROUP BY collections.id ORDER BY plain({SHOWN}), collections.id"
         )
+
+    def groups(self) -> list[dict]:
+        """Every site with saved videos, and its collections."""
+        labels = {row["site"]: row["label"] for row in self._rows("SELECT site, label FROM site_labels")}
+        filed: dict[str, list[dict]] = {}
+        for one in self.collections():
+            filed.setdefault(one["site"], []).append(one)
+        found = []
+        for row in self._rows(f"SELECT {SITE_OF} AS site, COUNT(*) AS count FROM items WHERE status='done' GROUP BY 1"):
+            original = SITE_NAMES.get(row["site"], row["site"])
+            found.append({
+                "site": row["site"], "name": labels.get(row["site"]) or original, "original": original,
+                "count": row["count"], "collections": filed.get(row["site"], []),
+            })
+        return sorted(found, key=lambda one: (not one["collections"], plain(one["name"]), one["site"]))
+
+    def name_collection(self, collection_id: int, label: str) -> None:
+        """The user's own name for it. The site's name, or nothing, takes the own name away."""
+        self._write("UPDATE collections SET label=CASE WHEN name=? THEN '' ELSE ? END WHERE id=?", (label, label, collection_id))
+
+    def name_site(self, site: str, label: str) -> None:
+        if label in ("", SITE_NAMES.get(site, site)):
+            self._write("DELETE FROM site_labels WHERE site=?", (site,))
+        else:
+            self._write("INSERT INTO site_labels VALUES (?, ?) ON CONFLICT (site) DO UPDATE SET label=excluded.label", (site, label))
 
     def filing(self) -> dict[int, list[int]]:
         """Which collections each item is in, by id."""
@@ -204,21 +382,22 @@ class Library:
         names: dict[int, list[str]] = {item_id: [] for item_id in item_ids}
         marks = ",".join("?" * len(item_ids))
         for row in self._rows(
-            "SELECT item_id, name FROM item_collections JOIN collections ON collections.id=collection_id "
-            f"WHERE item_id IN ({marks}) ORDER BY name", tuple(item_ids),
+            f"SELECT item_id, {SHOWN} AS shown FROM item_collections JOIN collections ON collections.id=collection_id "
+            f"WHERE item_id IN ({marks}) ORDER BY shown", tuple(item_ids),
         ):
-            names[row["item_id"]].append(row["name"])
+            names[row["item_id"]].append(row["shown"])
         return names
 
     def release_interrupted(self) -> None:
         """A download that was cut off, by a crash or a failed write, starts again."""
         self._write("UPDATE items SET status='queued' WHERE status='downloading'")
+        self._write("UPDATE items SET skipped=0 WHERE skipped AND status='done'")  # saved by an older version, which knows no skipping
 
     def take_next(self) -> dict | None:
         """Claim the oldest item that is due and mark it as downloading."""
         with self._lock, self._db:
             row = self._db.execute(
-                "SELECT * FROM items WHERE status='queued' AND next_try_at<=? ORDER BY next_try_at>0, id LIMIT 1",
+                "SELECT * FROM items WHERE status='queued' AND NOT skipped AND next_try_at<=? ORDER BY next_try_at>0, id LIMIT 1",
                 (time.time(),),
             ).fetchone()
             if row is None:
@@ -229,12 +408,15 @@ class Library:
             return {**dict(row), "attempts": row["attempts"] + 1}
 
     def finish(self, item_id: int, *, title: str, creator: str, file_path: str, size: int, duration: float | None,
-               sha256: str) -> None:
+               sha256: str, creator_url: str = "") -> None:
         self._write(
             "UPDATE items SET status='done', title=?, creator=?, file_path=?, size=?, duration=?, "
-            "sha256=?, error='', finished_at=? WHERE id=?",
-            (title, creator, file_path, size, duration, sha256, time.time(), item_id),
+            "sha256=?, creator_url=?, skipped=0, error='', finished_at=? WHERE id=?",
+            (title, creator, file_path, size, duration, sha256, creator_url, time.time(), item_id),
         )
+
+    def set_creator_url(self, item_id: int, url: str) -> None:
+        self._write("UPDATE items SET creator_url=? WHERE id=?", (url, item_id))
 
     def fail(self, item_id: int, reason: str) -> None:
         self._write(
@@ -248,10 +430,30 @@ class Library:
             (reason, time.time() + delay if delay else 0, 0 if count_attempt else 1, item_id),
         )
 
+    def skip(self, item_id: int) -> bool:
+        """Takes an item off the lists for good. It stays known, so the next import does not bring it back.
+
+        It also counts as failed, so an older version of the app does not download it either.
+        """
+        return self._write(
+            "UPDATE items SET skipped=1, status=CASE status WHEN 'queued' THEN 'failed' ELSE status END, finished_at=? "
+            "WHERE id=? AND NOT skipped AND status IN ('queued', 'failed', 'unsupported')", (time.time(), item_id),
+        ).rowcount > 0
+
+    def skip_failed(self) -> int:
+        return self._write("UPDATE items SET skipped=1 WHERE status='failed' AND NOT skipped").rowcount
+
+    def bring_back(self, item_id: int) -> bool:
+        """The opposite of skip: videos wait for their download again."""
+        return self._write(
+            "UPDATE items SET skipped=0, error='', attempts=0, next_try_at=0, "
+            "status=CASE status WHEN 'failed' THEN 'queued' ELSE status END WHERE id=? AND skipped", (item_id,),
+        ).rowcount > 0
+
     def retry(self, item_id: int) -> bool:
         return (
             self._write(
-                "UPDATE items SET status='queued', error='', attempts=0, next_try_at=0 WHERE id=? AND status='failed'",
+                "UPDATE items SET status='queued', error='', attempts=0, next_try_at=0, skipped=0 WHERE id=? AND status='failed'",
                 (item_id,),
             ).rowcount
             > 0
@@ -264,15 +466,17 @@ class Library:
 
     def retry_all(self) -> int:
         return self._write(
-            "UPDATE items SET status='queued', error='', attempts=0, next_try_at=0 WHERE status='failed'"
+            "UPDATE items SET status='queued', error='', attempts=0, next_try_at=0 WHERE status='failed' AND NOT skipped"
         ).rowcount
 
     def version(self) -> str:
-        """Changes whenever an item is added, finished or filed, or a collection gets another name."""
-        row = self._rows("SELECT COUNT(*) AS n, MAX(added_at) AS added, MAX(finished_at) AS finished FROM items")[0]
+        """Changes whenever an item is added, finished, filed or put in another place, or a name changes."""
+        row = self._rows("SELECT COUNT(*) AS n, MAX(added_at) AS added, MAX(finished_at) AS finished, SUM(skipped) AS skipped FROM items")[0]
         filed = self._rows("SELECT COUNT(*) AS n FROM item_collections")[0]["n"]
-        names = json.dumps([row["name"] for row in self._rows("SELECT name FROM collections ORDER BY id")])
-        return f"{row['n']}:{row['added']}:{row['finished']}:{filed}:{names}"
+        names = json.dumps([list(row.values()) for row in self._rows("SELECT name, label FROM collections ORDER BY id")]
+                           + [list(row.values()) for row in self._rows("SELECT site, label FROM site_labels ORDER BY site")])
+        order = zlib.crc32(repr([row["id"] for row in self._rows(f"SELECT id FROM items ORDER BY {SAVED}, id")]).encode())
+        return f"{row['n']}:{row['added']}:{row['finished']}:{row['skipped']}:{filed}:{order}:{names}"
 
     def copy_to(self, path: Path) -> None:
         """A copy of the items only: no settings and no paired browsers."""
@@ -293,19 +497,23 @@ class Library:
         rows = self._rows("SELECT * FROM items WHERE id=?", (item_id,))
         return rows[0] if rows else None
 
-    def items(self, status: str, *, search: str = "", collection: int | None = None) -> list[dict]:
-        """Items in one state, newest first when finished, else in the order of the queue. Every word of the search must be in the title or creator."""
-        sql, args = "SELECT * FROM items WHERE status=?", [status]
+    def items(self, status: str, *, search: str = "", collection: int | None = None, group: str = "") -> list[dict]:
+        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator."""
+        sql, args = ("SELECT * FROM items WHERE skipped", []) if status == "skipped" else ("SELECT * FROM items WHERE status=? AND NOT skipped", [status])
         for word in plain(search).split():
             sql += " AND instr(plain(title || ' ' || creator), ?) > 0"
             args.append(word)
         if collection is not None:
             sql += " AND id IN (SELECT item_id FROM item_collections WHERE collection_id=?)"
             args.append(collection)
-        order = "finished_at DESC, id DESC" if status in ("done", "failed") else "next_try_at>0, id"  # as the queue goes
+        if group:
+            sql += f" AND {SITE_OF}=?"
+            args.append(group)
+        order = {"done": f"{SAVED} DESC, id DESC", "failed": "finished_at DESC, id DESC", "skipped": "finished_at DESC, id DESC"}.get(status, "next_try_at>0, id")  # as the queue goes
         return self._rows(f"{sql} ORDER BY {order}", tuple(args))
 
     def counts(self) -> dict[str, int]:
-        counts = dict.fromkeys(("queued", "downloading", "done", "failed", "unsupported"), 0)
-        counts.update({r["status"]: r["n"] for r in self._rows("SELECT status, COUNT(*) AS n FROM items GROUP BY status")})
+        counts = dict.fromkeys(("queued", "downloading", "done", "failed", "unsupported", "skipped"), 0)
+        counts.update({r["status"]: r["n"] for r in self._rows(
+            "SELECT CASE WHEN skipped THEN 'skipped' ELSE status END AS status, COUNT(*) AS n FROM items GROUP BY 1")})
         return counts

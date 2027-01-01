@@ -44,7 +44,7 @@ class VideoList(QAbstractListModel):
         self._library = library
         self._background = background
         self._status = status
-        self._wanted = {"search": "", "collection": 0, "sort": "newest"}
+        self._wanted = {"search": "", "collection": 0, "sort": "newest", "group": ""}
         self._rows: list[dict] = []
         self._waiting: list[dict] | None = None  # a newer list, not shown yet
         self._question = 0  # so a slow answer can't replace a later one
@@ -74,9 +74,10 @@ class VideoList(QAbstractListModel):
 
     # what the window does
     @Slot(str, int, str)
-    def show(self, search: str, collection: int, sort: str) -> None:
-        """Another search, collection (0: all) or order."""
-        wanted = {"search": search, "collection": collection, "sort": sort if sort in SORTS else "newest"}
+    @Slot(str, int, str, str)
+    def show(self, search: str, collection: int, sort: str, group: str = "") -> None:
+        """Another search, collection (0: all), order or site ("": all)."""
+        wanted = {"search": search, "collection": collection, "sort": sort if sort in SORTS else "newest", "group": group}
         if wanted != self._wanted or not self._loaded:
             self._wanted = wanted
             self._ask(at_once=True)
@@ -104,7 +105,7 @@ class VideoList(QAbstractListModel):
         question, wanted = self._question, dict(self._wanted)
 
         def work() -> list[dict]:
-            rows = self._library.items(self._status, search=wanted["search"], collection=wanted["collection"] or None)
+            rows = self._library.items(self._status, search=wanted["search"], collection=wanted["collection"] or None, group=wanted["group"])
             filing = self._library.filing()
             return [entry(row, filing.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
 
@@ -119,14 +120,28 @@ class VideoList(QAbstractListModel):
 
         self._background.run(work, then)
 
+    def _only_added(self, rows: list[dict]) -> list[tuple[int, int]] | None:
+        """Where new rows came in between, from the top down. None when anything else changed."""
+        added: list[tuple[int, int]] = []
+        old = 0
+        for n, row in enumerate(rows):
+            if old < len(self._rows) and row == self._rows[old]:
+                old += 1
+            elif added and added[-1][1] == n - 1:
+                added[-1] = (added[-1][0], n)
+            else:
+                added.append((n, n))
+        return added if old == len(self._rows) else None
+
     def _apply(self, rows: list[dict]) -> None:
         self._waiting = None
         if rows != self._rows:
-            extra = len(rows) - len(self._rows)
-            if self._rows and extra > 0 and rows[extra:] == self._rows:
-                self.beginInsertRows(QModelIndex(), 0, extra - 1)  # only new ones on top: nothing blinks
-                self._rows = rows
-                self.endInsertRows()
+            added = self._only_added(rows) if self._rows else None
+            if added:
+                for first, last in added:  # nothing blinks
+                    self.beginInsertRows(QModelIndex(), first, last)
+                    self._rows = self._rows[:first] + rows[first:last + 1] + self._rows[first:]
+                    self.endInsertRows()
             else:
                 self.beginResetModel()
                 self._rows = rows

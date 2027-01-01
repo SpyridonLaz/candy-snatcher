@@ -53,6 +53,7 @@ class Result:
     creator: str
     date: str  # YYYY-MM-DD, or "" when unknown
     duration: float | None
+    creator_url: str = ""
 
 
 NEEDS_LOGIN = "Needs a login"
@@ -211,7 +212,38 @@ def download(
         creator=clean_text(info.get("uploader") or info.get("channel") or ""),
         date=f"{day[:4]}-{day[4:6]}-{day[6:8]}" if re.fullmatch(r"\d{8}", day) else "",
         duration=info.get("duration") or measure(path),
+        creator_url=creator_link(info),
     )
+
+
+def creator_link(info: dict) -> str:
+    """The page of whoever posted the video, or ""."""
+    for key in ("uploader_url", "channel_url"):
+        if isinstance(url := info.get(key), str) and re.match(r"https?://[^\s/]", url) and len(url) <= 2000:
+            return url
+    owner = str(info.get("uploader_id") or "")
+    if str(info.get("extractor_key") or "").startswith("Facebook") and re.fullmatch(r"[0-9]{5,25}|pfbid[0-9A-Za-z]{10,200}", owner):
+        return f"https://www.facebook.com/{owner}"
+    return ""
+
+
+def find_creator(url: str, extractors: list[str] | None, *, headers: dict[str, str] | None = None, cookies: list[dict] | None = None,
+                 site: str = "Facebook") -> str:
+    """Asks the site who posted a video. Downloads nothing."""
+    import yt_dlp
+
+    options = {"allowed_extractors": extractors or ["default"], "http_headers": headers or {}, "noplaylist": True, "playlist_items": "1",
+               "socket_timeout": 10, "retries": 0, "extractor_retries": 0, "cachedir": False, "quiet": True, "logger": _Quiet(),
+               "ignore_no_formats_error": True}
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            _lend(ydl, cookies or [])
+            info = ydl.extract_info(url, download=False) or {}
+    except yt_dlp.utils.YoutubeDLError as error:
+        raise explain(str(error), site) from error
+    if info.get("entries"):
+        info = next((entry for entry in info["entries"] if entry), {})
+    return creator_link(info)
 
 
 def answers(url: str, extractors: list[str]) -> bool:

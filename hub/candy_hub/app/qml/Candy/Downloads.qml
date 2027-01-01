@@ -10,7 +10,8 @@ Item {
     readonly property var lists: [
         { name: "queued", text: "Waiting", count: now.counts.queued, model: queued },
         { name: "failed", text: "Failed", count: now.counts.failed, model: failed },
-        { name: "unsupported", text: "Not a video", count: now.counts.unsupported, model: unsupported }
+        { name: "unsupported", text: "Not a video", count: now.counts.unsupported, model: unsupported },
+        { name: "skipped", text: "Skipped", count: now.counts.skipped, model: skipped }
     ]
     readonly property var open: lists.find((one) => one.name === list)
 
@@ -56,6 +57,7 @@ Item {
                 model: page.lists.length
                 T.AbstractButton {
                     id: tab
+                    visible: one.name !== "skipped" || one.count > 0 || checked
                     required property int index
                     readonly property var one: page.lists[index]
                     checked: page.list === one.name
@@ -85,6 +87,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Try all again"; onClicked: hub.retryAll() }
+            Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Remove all"; onClicked: hub.skipFailed() }
         }
         Label {
             visible: page.list === "unsupported" && page.now.counts.unsupported > 0
@@ -101,13 +104,22 @@ Item {
             model: page.open.model
             T.ScrollBar.vertical: Scroll { x: rows.width - width }
             leftMargin: Theme.s; rightMargin: Theme.xl
-            delegate: DownloadRow { width: rows.width - rows.leftMargin - rows.rightMargin; again: page.list === "failed" }
+            delegate: DownloadRow { width: rows.width - rows.leftMargin - rows.rightMargin; list: page.list; onMenuWanted: { menu.line = { itemId, link }; menu.popup() } }
             Label {
                 anchors { top: parent.top; left: parent.left; topMargin: Theme.m }
                 visible: rows.count === 0 && page.open.model.loaded
                 soft: true
-                text: ({ queued: "Nothing is waiting.", failed: "Nothing failed.", unsupported: "Nothing here." })[page.list]
+                text: ({ queued: "Nothing is waiting.", failed: "Nothing failed.", unsupported: "Nothing here.", skipped: "Nothing is skipped." })[page.list]
             }
         }
+    }
+    CandyMenu {
+        id: menu
+        property var line: ({})
+        Choice { glyph: "\ue72c"; text: "Try again"; visible: page.list === "failed"; onTriggered: hub.retry(menu.line.itemId) }
+        Choice { glyph: "\ue7a7"; text: "Bring back"; visible: page.list === "skipped"; onTriggered: hub.bringBack(menu.line.itemId) }
+        Choice { glyph: "\ue774"; text: "Open the original"; onTriggered: hub.openLink(menu.line.link) }
+        Choice { glyph: "\ue8c8"; text: "Copy link"; onTriggered: hub.copyLink(menu.line.link) }
+        Choice { glyph: "\ue74d"; text: page.list === "queued" ? "Skip this one" : "Remove from the list"; visible: page.list !== "skipped"; onTriggered: hub.skip(menu.line.itemId) }
     }
 }

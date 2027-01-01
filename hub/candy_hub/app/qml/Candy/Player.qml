@@ -164,7 +164,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 0
                     Label { Layout.fillWidth: true; text: player.video.title || ""; strong: true; font.pixelSize: Theme.big; color: Theme.glassInk; maximumLineCount: 1; elide: Text.ElideRight }
-                    Label { Layout.fillWidth: true; text: player.video.creator || ""; color: Theme.glassSoft; maximumLineCount: 1; elide: Text.ElideRight; visible: text !== "" }
+                    CreatorName { Layout.fillWidth: true; itemId: player.itemId; text: player.video.creator || ""; color: Theme.glassSoft }
                 }
             }
         }
@@ -296,7 +296,12 @@ Item {
                     Label { text: parent.name; soft: true; font.pixelSize: Theme.small }
                     Label { width: parent.width; text: parent.value }
                 }
-                Fact { name: "Creator"; value: panel.about.creator || "" }
+                Column {
+                    visible: who.text !== ""
+                    width: parent.width; spacing: 1
+                    Label { text: "Creator"; soft: true; font.pixelSize: Theme.small }
+                    CreatorName { id: who; width: parent.width; itemId: player.itemId; text: panel.about.creator || ""; color: Theme.mainLine }
+                }
                 Column {
                     visible: names.count > 0
                     width: parent.width; spacing: Theme.xs
@@ -312,7 +317,7 @@ Item {
                         }
                     }
                 }
-                Fact { name: "Saved here"; value: Theme.when(panel.about.finished_at) }
+                Fact { name: "Downloaded"; value: Theme.when(panel.about.finished_at) }
                 Fact { name: "File"; value: panel.about.present === false ? "No longer in the archive folder" : panel.about.size ? `${Theme.megabytes(panel.about.size)}` : "" }
                 Fact { name: "Backup"; value: panel.about.backup || "" }
                 Column {

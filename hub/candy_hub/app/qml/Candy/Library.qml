@@ -5,19 +5,21 @@ import QtQuick.Templates as T
 Item {
     id: library
     property int collection: 0
+    property string site: ""         // all videos of one site
     property real tile: 200          // wanted width of a picture
     property string sort: "newest"
     property bool quiet: false       // something is in front of it
     readonly property bool atTop: grid.contentY <= grid.originY + 40
     readonly property var chosen: (hub.state.collections || []).find((one) => one.id === collection)
+    readonly property var group: Array.from(hub.groups).find((one) => one.site === site)
     signal opened(int itemId)
     signal needsFolder()
 
     readonly property var orders: [
-        ["newest", "Newest first"], ["oldest", "Oldest first"], ["longest", "Longest first"],
+        ["newest", "Newest saved"], ["oldest", "Oldest saved"], ["longest", "Longest first"],
         ["shortest", "Shortest first"], ["title", "By title"], ["creator", "By creator"]
     ]
-    function ask() { videos.show(search.text, collection, sort) }
+    function ask() { videos.show(search.text, collection, sort, site) }
     function focusSearch() { search.forceActiveFocus(); search.selectAll() }
     function focusGrid() { grid.forceActiveFocus() }
     function reveal(itemId) {
@@ -26,6 +28,7 @@ Item {
         focusGrid()
     }
     onCollectionChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
+    onSiteChanged: { search.clear(); ask(); grid.positionViewAtBeginning() }
     onSortChanged: { ask(); grid.positionViewAtBeginning() }
     Component.onCompleted: ask()
 
@@ -36,10 +39,10 @@ Item {
         spacing: Theme.m
         Rectangle { visible: library.collection > 0; width: 20; height: 20; radius: 7; color: Theme.candy(library.collection || 1) }
         Text {
-            text: library.collection ? library.chosen?.name ?? "" : "All videos"
+            text: library.collection ? library.chosen?.name ?? "" : library.site ? library.group?.name ?? library.site : "All videos"
             textFormat: Text.PlainText
             font.family: Theme.head; font.pixelSize: Theme.title; color: Theme.text
-            elide: Text.ElideRight; Layout.maximumWidth: Math.max(150, library.width - (sizer.visible ? 700 : 480))
+            elide: Text.ElideRight; Layout.maximumWidth: Math.max(100, library.width - (sizer.visible ? 700 : 480))
         }
         Text {
             text: videos.count; visible: videos.loaded
@@ -57,7 +60,7 @@ Item {
         }
         Press {
             glyph: "\ue8cb"
-            text: library.orders.find((one) => one[0] === library.sort)?.[1] ?? "Newest first"
+            text: library.orders.find((one) => one[0] === library.sort)?.[1] ?? library.orders[0][1]
             onClicked: orderMenu.open()
             CandyMenu {
                 id: orderMenu

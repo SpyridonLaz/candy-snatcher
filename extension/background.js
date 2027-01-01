@@ -134,6 +134,7 @@ async function check(byUser) {
       if ((await chrome.tabs.get(tabId)).url) throw error;
       page = { status: "login" };
     }
+    const at = Date.now();
     if (page?.status === "empty" && byUser) {
       await chrome.tabs.update(tabId, { active: true });
       page = await run(tabId, () => CandyReader.readOnce());
@@ -149,7 +150,9 @@ async function check(byUser) {
         await note("problem", "No saved items could be read. The list may be empty, or Facebook changed its page.");
       }
     } else {
-      const result = await hub("/ext/items", { site: "facebook", items: page.items.slice(0, 500) }, token);
+      const items = page.items.slice(0, 500);
+      const read = { at, list: items.map((item) => item.id || item.url) };
+      const result = await hub("/ext/items", { site: "facebook", items, read }, token);
       await chrome.storage.local.set({ blocked: false, unreadable: 0 });
       await note("check", summary(result, page.items.length, (await remembered("imported")).imported));
     }
@@ -192,8 +195,8 @@ async function startImport() {
   }
 }
 
-async function importItems(items) {
-  return hub("/ext/items", { site: "facebook", items }, await paired());
+async function importItems(items, read) {
+  return hub("/ext/items", { site: "facebook", items, read }, await paired());
 }
 
 async function importDone({ outcome, found, collections = 0, empty = [], unread = [] }) {
@@ -266,7 +269,7 @@ const POPUP = {
 
 /** Messages from the tab of the running import. */
 const READER = {
-  "import-items": ({ items }) => importItems(items),
+  "import-items": ({ items, read }) => importItems(items, read),
   "import-progress": ({ text }) => note("import", text),
   "import-done": importDone,
 };

@@ -12,6 +12,8 @@ import yt_dlp
 
 # Before anything imports Qt: no test ever opens a window on the screen.
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+# Without a screen Qt has no fonts of its own, and text without a font has the wrong size.
+os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 
 from candy_hub.library import Library
 
