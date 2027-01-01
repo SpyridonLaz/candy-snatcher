@@ -4,8 +4,8 @@ Snatch the videos you like and keep them on your own PC. A Windows app with a br
 
 - **Finds the real video on a page.** It weighs size, length, sound and source to tell the video you want from the ads around it, and reads a stream's playlist to check that it is the right one.
 - **Saves it with one click**, whether it is a file or a stream.
-- **Reads your Facebook Saved list** with all its collections, and checks for new saves every 6 hours.
-- **A library you want to look at:** a wall of pictures with collections, search and silent previews, and a player with its controls over the video.
+- **Reads your whole Facebook Saved list**, and checks for new saves every 6 hours. It also saves the pictures of saved posts as JPG when you ask for it.
+- **A library you want to look at:** videos and pictures per site, in the order you saved them, with search and silent previews, and a player with its controls over the video.
 - **Local only.** No account, no cloud, no tracking. Videos are normal files in a folder you choose.
 
 ## Install
@@ -19,7 +19,7 @@ Then, in the app under **Settings**:
 ## What it does not do
 - Copy-protected (DRM) videos and live streams are left alone.
 - It does not get around paywalls. Videos that need a login work only with your own, on sites where you turn that on.
-- Photos are not saved yet.
+- Photos are saved only from Facebook posts in your Saved list.
 
 Save only what you are allowed to: the makers' rights and each site's terms still apply.
 

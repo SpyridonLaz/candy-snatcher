@@ -9,6 +9,7 @@ The app keeps a ready copy of this folder and shows how to add it: Settings → 
 - `finder.js`: looks at the videos in a page, only when asked
 - `media.js`: notes the streams a page loads, snatches, lends logins for sites you turned on
 - `link.js`: the open line to the app, so its window can start checks and imports
+- `posts.js`, `pictures.js`: open your saved Facebook posts one by one, when you press "Save pictures" in the app, and read the addresses of their pictures. The only thing they press is "next photo"
 - `parse.js`, `reader.js`: read your Facebook Saved page. They only scroll, open your own collections and press "See more" under them
 - `background.js`: checks Facebook every 6 hours, talks to the app
 - `popup.*`: the window behind the icon

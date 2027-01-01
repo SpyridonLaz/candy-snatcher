@@ -2,12 +2,12 @@
   "name": "CandySnatcher",
   "color": "#FF5C93",
   "tagline": "Snatch the videos you like and keep them on your PC",
-  "description": "Candy Snatcher saves videos from the web into a library on your own PC. Its browser extension finds the real video on a page, tells it apart from the ads around it, and sends it over with one click, also when the site only streams it.\n\nIt can also read your Facebook Saved list with all its collections and keep it up to date. You watch everything in the app: a wall of pictures with search and collections, and a player with its controls over the video. Nothing is uploaded anywhere.",
+  "description": "Candy Snatcher saves videos from the web into a library on your own PC. Its browser extension finds the real video on a page, tells it apart from the ads around it, and sends it over with one click, also when the site only streams it.\n\nIt can also read your Facebook Saved list, keep it up to date, and save the pictures of saved posts. You watch everything in the app: videos and pictures per site with search, and a player with its controls over the video. Nothing is uploaded anywhere.",
   "features": [
     { "title": "Finds the real video", "text": "Weighs size, length, sound and source to tell the video you want from the ads, streaming or not." },
     { "title": "One click in the browser", "text": "An extension for Chrome and Edge. The app gives you a ready folder and copies its path; you add it once." },
-    { "title": "Facebook Saved", "text": "Imports your whole Saved list with its collections, then checks for new saves by itself." },
-    { "title": "A wall of pictures", "text": "Collections with their own colour, search that ignores accents, sorting, and a silent preview when you point at a video." },
+    { "title": "Facebook Saved", "text": "Imports your whole Saved list, checks for new saves by itself, and saves the pictures of saved posts as JPG." },
+    { "title": "A wall of pictures", "text": "Videos and pictures per site in the order you saved them, search that ignores accents, and a silent preview when you point at a video." },
     { "title": "A proper player", "text": "Click anywhere to seek, scroll to the next one, speed, repeat, full screen, and a key for everything." },
     { "title": "Your logins, only where you want", "text": "Turn a login on per site for videos that need one. Cookies go to the app on this PC and are never stored." },
     { "title": "Fully local", "text": "Your library and videos stay on your computer, in normal files and folders." }
