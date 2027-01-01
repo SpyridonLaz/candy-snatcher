@@ -7,8 +7,11 @@ $root = Split-Path $PSScriptRoot
 Set-Location $root
 
 # A fixed ffmpeg build without GPL parts. BtbN keeps the last build of each month.
-$ffmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip'
-$ffmpegHash = 'b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536'
+# The app offers the same build in Settings, so its address and checksum are in tools.py.
+$pinned = Select-String -Path hub/candy_hub/tools.py -Pattern '^FFMPEG_(?:URL|SHA256) = "([^"]+)"'
+if (@($pinned).Count -ne 2) { throw 'The ffmpeg address and checksum were not found in hub/candy_hub/tools.py.' }
+$ffmpegUrl = $pinned[0].Matches[0].Groups[1].Value
+$ffmpegHash = $pinned[1].Matches[0].Groups[1].Value
 
 $found = Select-String -Path hub/candy_hub/__init__.py -Pattern '__version__ = "([^"]+)"'
 $version = $found.Matches[0].Groups[1].Value

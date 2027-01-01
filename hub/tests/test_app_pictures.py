@@ -85,7 +85,8 @@ def test_a_missing_file_is_tried_again_later(pictures, grabbed, library, tmp_pat
     assert pictures.path(number) is not None
 
 
-def test_a_video_that_gives_no_frame_is_not_tried_again(pictures, grabbed, library, tmp_path):
+def test_a_video_that_gives_no_frame_is_not_tried_again(pictures, grabbed, library, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "find_ffmpeg", lambda: "ffmpeg")  # only then is it the video's fault
     grabbed["ok"] = False
     number = saved(library, tmp_path)
     assert pictures.path(number) is None and pictures.path(number) is None
@@ -220,3 +221,13 @@ def test_stop_does_not_look_at_the_library_again(library, grabbed, monkeypatch):
     made.stop()
     thread.join(10)
     assert not thread.is_alive() and asked == []
+
+
+def test_a_video_is_tried_again_once_ffmpeg_is_installed(pictures, grabbed, library, tmp_path, monkeypatch):
+    number = saved(library, tmp_path)
+    grabbed["ok"] = False
+    monkeypatch.setattr(config, "find_ffmpeg", lambda: None)
+    assert pictures.path(number) is None
+    grabbed["ok"] = True
+    monkeypatch.setattr(config, "find_ffmpeg", lambda: "ffmpeg")
+    assert pictures.path(number) is not None

@@ -67,8 +67,8 @@ Window {
             onOpened: (itemId) => player.show(itemId)
             onNeedsFolder: window.go("settings")
         }
-        Downloads { anchors.fill: parent; visible: window.place === "downloads" }
-        Preferences { anchors.fill: parent; visible: window.place === "settings" }
+        Downloads { anchors.fill: parent; visible: window.place === "downloads"; onSettingsWanted: { window.go("settings"); settings.showPrograms() } }
+        Preferences { id: settings; anchors.fill: parent; visible: window.place === "settings" }
     }
     Player {
         id: player

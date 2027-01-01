@@ -10,11 +10,14 @@ Item {
     property int secondsLeft: 0
     property int clientsBefore: 0
 
-    onVisibleChanged: if (!visible) code = ""
+    onVisibleChanged: if (visible) hub.checkTools(); else code = ""
     onNowChanged: if (code && now.clients.length > clientsBefore) { code = ""; hub.said("The browser is paired", false) }
     Timer {
         interval: 1000; repeat: true; running: page.code !== ""
         onTriggered: if (--page.secondsLeft <= 0) page.code = ""
+    }
+    function showPrograms() {
+        Qt.callLater(() => scroller.contentY = Math.max(0, Math.min(all.y + programs.y - Theme.m, scroller.contentHeight - scroller.height)))
     }
     FolderDialog { id: chooser; title: "Where should your videos go?"; onAccepted: hub.setArchive(selectedFolder) }
 
@@ -103,6 +106,45 @@ Item {
                 title: "Start with Windows"
                 note: "Keeps saving in the background. The window stays closed until you open it."
                 Toggle { text: "Start with Windows"; checked: page.now.autostart; onToggled: hub.setAutostart(checked) }
+            }
+            Section {
+                id: programs
+                title: "Needed programs"
+                note: "Candy Snatcher downloads them from their makers and keeps them in its own folder."
+                below: Repeater {
+                    model: page.now.tools.length
+                    ColumnLayout {
+                        id: tool
+                        required property int index
+                        readonly property var one: page.now.tools[index]
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.s
+                        spacing: Theme.s
+                        RowLayout {
+                            spacing: Theme.l
+                            ColumnLayout {
+                                spacing: 2
+                                Layout.fillWidth: true
+                                Label { Layout.fillWidth: true; text: tool.one.name }
+                                Label { Layout.fillWidth: true; text: tool.one.why; soft: true }
+                                Label {
+                                    Layout.fillWidth: true
+                                    readonly property bool missing: tool.one.checked && !tool.one.found
+                                    text: tool.one.stopping ? "Stopping…" : tool.one.installing ? `Installing, ${tool.one.percent}%` : tool.one.problem || (!tool.one.checked ? "Checking…" : missing ? "Not installed." : `Ready. ${tool.one.found}`)
+                                    color: !tool.one.installing && (tool.one.problem || missing) ? Theme.bad : Theme.soft
+                                }
+                            }
+                            Press {
+                                visible: !tool.one.installing && tool.one.checked && !tool.one.found
+                                text: tool.one.problem ? "Try again" : `Install (${Math.round(tool.one.size / 1e6)} MB)`
+                                Accessible.name: `Install ${tool.one.name}`
+                                onClicked: hub.installTool(tool.one.key)
+                            }
+                            Press { visible: tool.one.installing && !tool.one.stopping; text: "Cancel"; quiet: true; onClicked: hub.cancelTool(tool.one.key) }
+                        }
+                        Meter { Layout.fillWidth: true; visible: tool.one.installing; share: tool.one.percent / 100 }
+                    }
+                }
             }
             Section {
                 title: "Backup"

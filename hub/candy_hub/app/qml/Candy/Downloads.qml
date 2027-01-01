@@ -4,6 +4,7 @@ import QtQuick.Templates as T
 
 Item {
     id: page
+    signal settingsWanted()
     readonly property var now: hub.state
     readonly property bool busy: now.current.id !== undefined
     property string list: "queued"
@@ -25,6 +26,7 @@ Item {
             note: page.now.paused ? `${page.now.counts.queued} waiting` : page.busy ? `${page.now.counts.done} saved, ${page.now.counts.queued} waiting` : page.now.waiting.text || `${page.now.counts.done} videos in your library`
             bad: !page.now.paused && !page.busy && page.now.waiting.code !== undefined
             Press { visible: page.now.waiting.code === "hold"; text: "Try now"; onClicked: hub.setPaused(false) }
+            Press { visible: !page.now.paused && page.now.waiting.code === "no-ffmpeg"; text: "Open Settings"; onClicked: page.settingsWanted() }
             Press {
                 visible: page.now.paused || page.busy || page.now.counts.queued > 0
                 main: page.now.paused

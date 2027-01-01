@@ -1,6 +1,7 @@
 """The screens (app/qml/Candy), loaded offscreen with a temporary library. Any QML warning fails the test."""
 
 import subprocess
+import threading
 import time
 
 import pytest
@@ -9,7 +10,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtQml import QQmlComponent, QQmlExpression, qmlContext
 from PySide6.QtTest import QTest
 
-from candy_hub import config
+from candy_hub import config, tools
 from candy_hub.access import Access
 from candy_hub.app import desktop as module
 from candy_hub.app import pictures
@@ -78,6 +79,7 @@ def window(qapp, library, monkeypatch, warnings):
     monkeypatch.setattr(module, "QSystemTrayIcon", FakeTray)
     monkeypatch.setattr(config, "find_ffmpeg", lambda: None)
     monkeypatch.setattr(pictures, "grab", grab)
+    monkeypatch.setattr(tools, "FINDERS", {"ffmpeg": lambda: "", "deno": lambda: ""})  # not what this PC has
     built = []
 
     def build(show=True):
@@ -302,3 +304,125 @@ def test_when_says_today_or_the_date(qml):
     assert run(item, "Theme.when(0)") == "" and run(item, "Theme.when(undefined)") == ""
     assert run(item, "Theme.when(Date.now() / 1000)").startswith("today at ")
     assert run(item, "Theme.when(new Date(2001, 2, 5, 7, 8).getTime() / 1000)") == "5 Mar 2001 at 07:08"
+
+
+# Settings: needed programs
+def buttons(desktop, page):
+    """The words on the buttons of one screen that are switched on to show."""
+    return [press.property("text") for press in items(one(desktop, page), "Press") if press.isVisible()]
+
+
+def press(desktop, page, words):
+    [found] = [p for p in items(one(desktop, page), "Press") if p.isVisible() and p.property("text") == words]
+    run(found, "clicked()")
+
+
+def labels(desktop, page):
+    return [label.property("text") for label in items(one(desktop, page), "Label") if label.isVisible()]
+
+
+def test_settings_offers_installs_cancels_and_tries_again(qapp, window, warnings, monkeypatch):
+    there = {"ffmpeg": "", "deno": "Found on this PC."}
+    monkeypatch.setattr(tools, "FINDERS", {key: lambda key=key: there[key] for key in there})
+    outcome = {"go": threading.Event(), "ended": threading.Event(), "fail": True}
+
+    def install(tool, on_progress, stop):
+        on_progress(40)
+        while not outcome["go"].wait(0.005):
+            if stop.is_set():
+                assert outcome["ended"].wait(10)
+                raise tools.Cancelled
+        if outcome["fail"]:
+            raise ValueError("The drive is full.")
+        there[tool.key] = "Installed by Candy Snatcher."
+
+    monkeypatch.setattr(tools, "install", install)
+    desktop = window()
+
+    def shows(text):
+        desktop.bridge.look()
+        return text in labels(desktop, "Preferences")
+
+    run(desktop.window.contentItem().childItems()[0], "window.go('settings')")
+    pump(qapp, lambda: shows("Not installed."))
+    assert "Ready. Found on this PC." in labels(desktop, "Preferences")
+    offered = [words for words in buttons(desktop, "Preferences") if words.startswith("Install (")]
+    assert offered == ["Install (178 MB)"]
+    [button] = [p for p in items(one(desktop, "Preferences"), "Press") if p.isVisible() and p.property("text") == offered[0]]
+    assert run(button, "Accessible.name") == "Install ffmpeg"
+
+    def bars():
+        return [bar for bar in items(one(desktop, "Preferences"), "Meter") if bar.isVisible()]
+
+    def colour(text):
+        [label] = [l for l in items(one(desktop, "Preferences"), "Label") if l.isVisible() and l.property("text") == text]
+        return "bad" if run(label, "Qt.colorEqual(color, Theme.bad)") else "soft" if run(label, "Qt.colorEqual(color, Theme.soft)") else "?"
+
+    assert bars() == [] and colour("Not installed.") == "bad" and colour("Ready. Found on this PC.") == "soft"
+
+    press(desktop, "Preferences", "Install (178 MB)")
+    pump(qapp, lambda: shows("Installing, 40%"))
+    assert len(bars()) == 1 and bars()[0].property("share") == 0.4 and colour("Installing, 40%") == "soft"
+    assert "Cancel" in buttons(desktop, "Preferences") and "Install (178 MB)" not in buttons(desktop, "Preferences")
+    press(desktop, "Preferences", "Cancel")
+    pump(qapp, lambda: shows("Stopping…"))
+    assert "Cancel" not in buttons(desktop, "Preferences") and "Install (178 MB)" not in buttons(desktop, "Preferences")
+    outcome["ended"].set()
+    pump(qapp, lambda: shows("Not installed."))
+    assert "Cancel" not in buttons(desktop, "Preferences")
+
+    outcome["go"].set()
+    press(desktop, "Preferences", "Install (178 MB)")
+    pump(qapp, lambda: shows("The drive is full."))
+    assert bars() == [] and colour("The drive is full.") == "bad"
+    outcome["fail"] = False
+    press(desktop, "Preferences", "Try again")
+    pump(qapp, lambda: shows("Ready. Installed by Candy Snatcher."))
+    assert "Try again" not in buttons(desktop, "Preferences") and "Cancel" not in buttons(desktop, "Preferences")
+    assert warnings == []
+
+
+def test_downloads_sends_you_to_settings_when_ffmpeg_is_missing(qapp, window, warnings, archive):
+    desktop = window()
+    run(desktop.window.contentItem().childItems()[0], "window.go('downloads')")
+    pump(qapp, lambda: "Open Settings" in buttons(desktop, "Downloads"))
+    press(desktop, "Downloads", "Open Settings")
+    settle(qapp, 0.2)
+    assert desktop.window.property("place") == "settings" and warnings == []
+
+
+def test_open_settings_brings_the_needed_programs_into_view(qapp, window, warnings, archive):
+    desktop = window()
+    desktop.window.resize(820, 560)
+    root = desktop.window.contentItem().childItems()[0]
+
+    def heading_is_in_view():
+        [heading] = [i for i in texts(one(desktop, "Preferences")) if i.property("text") == "Needed programs"]
+        top = heading.mapToScene(QPointF(0, 0)).y()
+        return 0 <= top and top + heading.height() <= desktop.window.height()
+
+    run(root, "window.go('downloads')")
+    pump(qapp, lambda: "Open Settings" in buttons(desktop, "Downloads"))
+    assert (desktop.window.width(), desktop.window.height()) == (820, 560)
+    press(desktop, "Downloads", "Open Settings")
+    pump(qapp, heading_is_in_view)
+    settle(qapp, 0.3)
+    assert heading_is_in_view() and warnings == []
+
+
+def texts(root):
+    """Every item with words, whatever its kind."""
+    found, todo = [], [root]
+    while todo:
+        item = todo.pop(0)
+        if isinstance(item.property("text"), str):
+            found.append(item)
+        todo += item.childItems()
+    return found
+
+
+def test_downloads_has_no_settings_button_for_other_reasons(qapp, window):
+    desktop = window()  # no video folder chosen yet
+    run(desktop.window.contentItem().childItems()[0], "window.go('downloads')")
+    settle(qapp, 0.2)
+    assert "Open Settings" not in buttons(desktop, "Downloads")

@@ -49,6 +49,11 @@ class Bridge(QObject):
             "backup_reported": state["backup_reported"] or 0,
         }
 
+    @staticmethod
+    def _ready(state: dict) -> list[str]:
+        """The programs that are there. A new ffmpeg means missing pictures can be made."""
+        return [tool["key"] for tool in state["tools"] if tool["found"]]
+
     @Slot(bool)
     def watch(self, wanted: bool) -> None:
         """Follow the hub only while the window is visible."""
@@ -68,7 +73,7 @@ class Bridge(QObject):
             self._asking = False
             state = self._tidy(state)
             if state != self._state:
-                moved = state["version"] != self._state["version"] or state["counts"] != self._state["counts"]
+                moved = any(state[part] != self._state[part] for part in ("version", "counts")) or self._ready(state) != self._ready(self._state)
                 regrouped = state["groups"] != self._state["groups"]
                 self._state = state
                 self.stateChanged.emit()
@@ -219,6 +224,19 @@ class Bridge(QObject):
     @Slot(int)
     def removeClient(self, client_id: int) -> None:
         self._do(lambda: self._hub.library.remove_client(client_id))
+
+    # programs the hub needs
+    @Slot()
+    def checkTools(self) -> None:
+        self._do(self._hub.tools.look)
+
+    @Slot(str)
+    def installTool(self, key: str) -> None:
+        self._do(lambda: self._hub.tools.install(key))
+
+    @Slot(str)
+    def cancelTool(self, key: str) -> None:
+        self._do(lambda: self._hub.tools.cancel(key))
 
     @Slot(bool)
     def setAutostart(self, wanted: bool) -> None:

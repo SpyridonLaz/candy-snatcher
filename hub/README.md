@@ -3,7 +3,7 @@
 Runs on your PC, downloads what the browser extension finds, and keeps the library.
 
 ## Start
-Needs [uv](https://docs.astral.sh/uv/) and ffmpeg.
+Needs [uv](https://docs.astral.sh/uv/). ffmpeg and Deno (for sites such as YouTube) can be installed under Settings → Needed programs.
 
 ```powershell
 uv sync
@@ -23,7 +23,7 @@ Player: Space play or pause, ←/→ 5 seconds, ↑/↓ or mouse wheel previous 
 ## Files
 - Videos: `<archive>\Facebook\<creator>\<date> <title> [fb-<id>].mp4`
 - `<archive>\.candy-snatcher\` (unfinished downloads), `.burrowlink\` and `Candy Snatcher library\` belong to the hub and Bit Burrow
-- Settings, library, log and still pictures: `%USERPROFILE%\.candy-snatcher\`
+- Settings, library, log, still pictures and programs installed from Settings (`tools\`): `%USERPROFILE%\.candy-snatcher\`
 
 ## Tests
 ```powershell

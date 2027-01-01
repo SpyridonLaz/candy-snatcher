@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication
 
-from candy_hub import autostart, config
+from candy_hub import autostart, config, tools
 from candy_hub.access import Access
 from candy_hub.app import bridge as module
 from candy_hub.app.bridge import Bridge
@@ -252,3 +252,37 @@ def test_a_refused_registry_change_says_why(bridge, monkeypatch):
 
 def test_the_window_settings_file_is_in_the_data_folder(bridge, tmp_path):
     assert bridge.settingsFile.toLocalFile() == (tmp_path / "home" / "window.ini").as_posix()
+
+
+# programs the hub needs
+@pytest.fixture
+def programs(monkeypatch):
+    """Which programs a look finds, by key."""
+    there = {"ffmpeg": "", "deno": ""}
+    monkeypatch.setattr(tools, "FINDERS", {key: lambda key=key: there[key] for key in there})
+    return there
+
+
+def test_checking_the_programs_reloads_the_lists_only_when_one_appeared(bridge, programs):
+    events = watch(bridge)
+    bridge.checkTools()
+    bridge.look()
+    assert events == ["state"] and [tool["checked"] for tool in bridge.state["tools"]] == [True, True]
+    programs["ffmpeg"] = "Found on this PC."
+    events.clear()
+    bridge.checkTools()
+    bridge.look()
+    assert events == ["state", "library"] and bridge.state["tools"][0]["found"] == "Found on this PC."
+    events.clear()
+    bridge.checkTools()
+    bridge.look()
+    assert events == []
+
+
+def test_install_and_cancel_reach_the_named_program(bridge, hub, monkeypatch):
+    asked = []
+    monkeypatch.setattr(hub.tools, "install", lambda key: asked.append(("install", key)))
+    monkeypatch.setattr(hub.tools, "cancel", lambda key: asked.append(("cancel", key)))
+    bridge.installTool("deno")
+    bridge.cancelTool("ffmpeg")
+    assert asked == [("install", "deno"), ("cancel", "ffmpeg")]

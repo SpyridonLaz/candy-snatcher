@@ -170,7 +170,7 @@ def download(
         "outtmpl": {"default": str(folder / "video").replace("%", "%%") + ".%(ext)s"},
         "allowed_extractors": extractors or ["default"],
         "http_headers": headers or {},
-        "js_runtimes": {"deno": {}, "node": {}, "bun": {}},  # some sites, such as YouTube, need one to be installed
+        "js_runtimes": config.js_runtimes(),  # some sites, such as YouTube, need one to be installed
         "noplaylist": True,
         "playlist_items": "1",  # a page is one video, never a whole channel
         "ffmpeg_location": config.find_ffmpeg(),

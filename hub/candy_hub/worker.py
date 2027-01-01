@@ -91,7 +91,7 @@ class Worker:
         if self.paused:
             return "paused", "Downloads are paused."
         if config.find_ffmpeg() is None:
-            return "no-ffmpeg", "ffmpeg was not found. Install it, then start Candy Snatcher again."
+            return "no-ffmpeg", "ffmpeg is missing. Install it under Settings."
         if not Path(archive).is_dir():
             return UNREACHABLE
         try:

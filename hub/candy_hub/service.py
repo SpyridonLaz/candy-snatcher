@@ -10,6 +10,7 @@ from . import autostart, burrow, downloader, extension_folder, facebook, files, 
 from .access import Access
 from .library import Library
 from .link import Link
+from .tools import Tools
 from .worker import Worker
 
 
@@ -21,6 +22,7 @@ class Hub:
         self.link = link or Link(library, access)
         self.link.newest_version = lambda: extension_folder.version(extension_folder.folder())
         self._backup = burrow.BackupStatus()
+        self.tools = Tools(on_installed=lambda: worker.wake())
 
     def state(self) -> dict:
         archive = self.library.get("archive_dir")
@@ -45,6 +47,7 @@ class Hub:
             "clients": [client | {"here": client["id"] in here} for client in self.library.clients()],
             "autostart": autostart.enabled(),
             "backup_reported": reported,
+            "tools": self.tools.state(),
             "report": json.loads(self.library.get("report", "null")),
             "version": self.library.version(),
         }

@@ -28,10 +28,17 @@ def data_dir() -> Path:
     return Path(os.environ.get("CANDY_HOME") or Path.home() / ".candy-snatcher")
 
 
+def tools_dir() -> Path:
+    """Programs installed from Settings (tools.py)."""
+    return data_dir() / "tools"
+
+
 def find_ffmpeg() -> str | None:
-    """The one that came with the app, else from PATH, or from winget's folder when PATH is not refreshed yet."""
+    """The one that came with the app, else installed from Settings, from PATH, or from winget's folder when PATH is not refreshed yet."""
     if (packed := getattr(sys, "_MEIPASS", None)) and (ours := Path(packed) / "ffmpeg.exe").is_file():
         return str(ours)
+    if (installed := tools_dir() / "ffmpeg.exe").is_file():
+        return str(installed)
     found = shutil.which("ffmpeg")
     if found:
         return found
@@ -40,3 +47,9 @@ def find_ffmpeg() -> str | None:
         for exe in sorted(packages.glob("Gyan.FFmpeg*/*/bin/ffmpeg.exe"), reverse=True):
             return str(exe)
     return None
+
+
+def js_runtimes() -> dict[str, dict]:
+    """What yt-dlp may run a site's scripts with, best first. Without a path it looks on PATH."""
+    deno = tools_dir() / "deno.exe"
+    return {"deno": {"path": str(deno)} if deno.is_file() else {}, "node": {}, "bun": {}}

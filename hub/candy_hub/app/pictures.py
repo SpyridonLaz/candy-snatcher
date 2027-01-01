@@ -81,8 +81,9 @@ class Pictures:
             moment = min((item["duration"] or 0) * 0.15, 4)
             if grab(video, target, moment) or grab(video, target, 0):
                 return target
-            with self._lock:
-                self._hopeless.add(item_id)
+            if config.find_ffmpeg() is not None:  # else it can still be installed from Settings
+                with self._lock:
+                    self._hopeless.add(item_id)
             return None
         finally:
             with self._lock:
