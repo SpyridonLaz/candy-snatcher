@@ -129,10 +129,10 @@ async function toSaved(tabId) {
   return "ok";
 }
 
-async function run(tabId, func, site = "facebook") {
+async function run(tabId, func, site = "facebook", args = undefined) {
   const target = { tabId };
   await chrome.scripting.executeScript({ target, files: SITES[site].files });
-  const [{ result }] = await chrome.scripting.executeScript({ target, func });
+  const [{ result }] = await chrome.scripting.executeScript({ target, func, ...(args ? { args } : {}) });
   return result;
 }
 
@@ -204,6 +204,7 @@ async function check(byUser) {
 async function checkInstagram() {
   if (busy) return;
   busy = true;
+  stopGathering = false;
   let tabId = null;
   const site = "instagram";
   try {
@@ -212,9 +213,11 @@ async function checkInstagram() {
     await hub("/ext/ping", null, token);
     tabId = await openSaved(true, site);
     let status = await toSaved(tabId);
+    if (stopGathering) return await note("check", "Check stopped.", site);
     const at = Date.now();
     const page = status === "ok" ? await run(tabId, () => CandyReader.readOnce(), site) : null;
     status = page?.status || status;
+    if (stopGathering) return await note("check", "Check stopped.", site);
     if (status === "login") return await needsUser(site);
     if (!page?.items?.length) return await note("problem", "No saved items could be read. The list may be empty, or Instagram changed its page.", site);
     const result = await hub("/ext/items", { site, items: page.items, read: { at, list: page.items.map(({ id }) => id) } }, token);
@@ -239,9 +242,14 @@ async function startImport(site = "facebook") {
     await hub("/ext/ping", null, await paired());
     // Written before the tab opens, so a start that goes wrong always leaves a trace.
     await note("import", `Import starting. Keep the ${name} tab that opens in view.`, site);
+    stopGathering = false;
     const tabId = await openSaved(true, site);
     if (site === "instagram") {
       const status = await toSaved(tabId);
+      if (stopGathering) {
+        await chrome.tabs.remove(tabId).catch(() => {});
+        return await note("import", "Import stopped before it began.", site);
+      }
       if (status === "login") return await needsUser(site);
       if (status !== "ok") throw new Error("Instagram did not say whose Saved page this is. Sign in there, or look for an update of Candy Snatcher.");
     }
@@ -278,7 +286,7 @@ async function importDone({ outcome, found, collections = 0, empty = [], unread 
     const nothingIn = empty.length ? ` Empty: ${empty.join(", ")}.` : "";
     if (outcome === "done" && unread.length) {
       await note("problem", `Import not complete. Run it again later to get the rest. ${total} Not read to the end: ${unread.join(", ")}.${nothingIn}`, site);
-    } else await note("import", `Import ${complete ? "finished" : "stopped"}: ${total}${nothingIn}`, site);
+    } else await note("import", `Import ${complete ? "finished" : "stopped"}: ${total}${nothingIn}${complete && site === "instagram" ? " If you saved more than that, run it again later." : ""}`, site);
     if (outcome === "done" && importTab) await chrome.tabs.remove(importTab).catch(() => {});
     return undefined;
   }

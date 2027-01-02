@@ -8,15 +8,17 @@ const { JSDOM } = require("jsdom");
 const { source, plain } = require("./helpers.js");
 
 /** insta.js in a fake tab; time only moves when it sleeps. */
-function load(html = "", href = "https://www.instagram.com/") {
+function load(html = "", href = "https://www.instagram.com/", ready = "complete") {
   const { document } = new JSDOM(`<body>${html}</body>`).window;
-  const state = { now: 0 };
+  Object.defineProperty(document, "readyState", { get: () => ready });
+  const state = { now: 0, onSleep: null };
+  const location = new URL(href);
   const context = vm.createContext({
-    document, location: new URL(href), URL, Date: { now: () => state.now },
-    setTimeout: (resolve, ms) => { state.now += ms; setImmediate(resolve); },
+    document, location, URL, Date: { now: () => state.now },
+    setTimeout: (resolve, ms) => { state.now += ms; state.onSleep?.(ms); setImmediate(resolve); },
   });
   vm.runInContext(source("insta.js"), context);
-  return { insta: context.CandyParse, document, state };
+  return { insta: context.CandyParse, document, state, location };
 }
 
 const icon = (viewBox) => `<svg viewBox="${viewBox}"></svg>`;
@@ -65,7 +67,7 @@ for (const [what, html] of [["nothing about the user", data({ other: 1 })], ["a 
 }
 
 test("findSaved waits and gives up as empty when the page never names the user", async () => {
-  const { insta, state } = load();
+  const { insta, state } = load(data({ other: 1 }));
   assert.deepEqual(plain(await insta.findSaved(5000)), { status: "empty" });
   assert.equal(state.now, 5000);
 });
@@ -79,7 +81,7 @@ for (const [what, html, href] of [
   test(`reading stops at ${what}`, async () => {
     const { insta } = load(html + viewer("ann"), href);
     assert.deepEqual(plain(await insta.findSaved()), { status: "login" });
-    assert.deepEqual(plain(await insta.readPost()), { status: "login" });
+    assert.deepEqual(plain(await insta.readPost("Cpost_1")), { status: "login" });
     assert.equal(insta.page.needsUser(), true);
   });
 }
@@ -144,11 +146,101 @@ test("a picture without an address means the post is cut", () => {
 });
 
 test("readPost answers unreadable when the post never shows", async () => {
-  const { insta } = load("", `https://www.instagram.com/p/${CODE}/`);
-  assert.deepEqual(plain(await insta.readPost(3000)), { status: "unreadable" });
+  const { insta } = load(data({ other: 1 }), `https://www.instagram.com/p/${CODE}/`);
+  assert.deepEqual(plain(await insta.readPost(CODE, 3000)), { status: "unreadable" });
 });
 
 test("readPost reads the post of the address the tab is on", async () => {
   const { insta } = load(data({ items: [post()] }), `https://www.instagram.com/p/${CODE}/`);
-  assert.equal((await insta.readPost()).status, "ok");
+  assert.equal((await insta.readPost(CODE)).status, "ok");
+});
+
+// a warning that comes a moment after the page
+const POST_URL = `https://www.instagram.com/p/${CODE}/`;
+const dialogDuringSecondLook = (tab) => {
+  tab.state.onSleep = (ms) => { if (ms === 2500) tab.document.body.insertAdjacentHTML("beforeend", '<div role="dialog">Slow down</div>'); };
+};
+
+test("findSaved answers login when a dialog comes after the name was found", async () => {
+  const tab = load(viewer("ann"));
+  dialogDuringSecondLook(tab);
+  assert.deepEqual(plain(await tab.insta.findSaved()), { status: "login" });
+});
+
+test("readPost answers login when a dialog comes after the post was found", async () => {
+  const tab = load(data({ items: [post()] }), POST_URL);
+  dialogDuringSecondLook(tab);
+  assert.deepEqual(plain(await tab.insta.readPost(CODE)), { status: "login" });
+});
+
+test("findSaved and readPost look again 2.5 seconds after finding their data", async () => {
+  const saved = load(viewer("ann"));
+  assert.equal((await saved.insta.findSaved()).status, "ok");
+  const read = load(data({ items: [post()] }), POST_URL);
+  assert.equal((await read.insta.readPost(CODE)).status, "ok");
+  assert.deepEqual([saved.state.now, read.state.now], [2500, 2500]);
+});
+
+// a slow page still shows the post before
+test("a page that still shows another post is not read and ends as unreadable", async () => {
+  const { insta, state } = load(data({ items: [post()] }), "https://www.instagram.com/p/Before_1/");
+  assert.deepEqual(plain(await insta.readPost(CODE, 3000)), { status: "unreadable" });
+  assert.ok(state.now >= 3000);
+});
+
+test("readPost waits for the address to become the wanted post", async () => {
+  const tab = load(data({ items: [post()] }), "https://www.instagram.com/p/Before_1/");
+  tab.state.onSleep = () => { if (tab.state.now >= 1400) tab.location.href = POST_URL; };
+  assert.equal((await tab.insta.readPost(CODE)).status, "ok");
+  assert.equal(tab.state.now, 1400 + 2500);
+});
+
+// "Please wait a few minutes before you try again" is bare text
+for (const [name, read, href] of [["findSaved", (insta) => insta.findSaved(), "https://www.instagram.com/"],
+  ["readPost", (insta) => insta.readPost(CODE), POST_URL]]) {
+  test(`${name} answers login at once for a loaded page without any data`, async () => {
+    const { insta, state } = load("Please wait a few minutes before you try again.", href);
+    assert.deepEqual(plain(await read(insta)), { status: "login" });
+    assert.equal(state.now, 0);
+  });
+}
+
+for (const [name, read, end, href] of [["findSaved", (insta) => insta.findSaved(3000), "empty", "https://www.instagram.com/"],
+  ["readPost", (insta) => insta.readPost(CODE, 3000), "unreadable", POST_URL]]) {
+  test(`${name} waits on a page without data that is still loading`, async () => {
+    const { insta } = load("", href, "loading");
+    assert.deepEqual(plain(await read(insta)), { status: end });
+  });
+}
+
+// which object of the page is the post
+const mention = { code: CODE, image_versions2: picture("999").image_versions2 };
+
+test("a short mention without a media type is passed over for the whole post", () => {
+  const found = postIn(mention, { items: [album([picture("1"), video("2")])] });
+  assert.deepEqual([found.pictures.map((one) => one.id), found.videos], [["1"], [2]]);
+});
+
+for (const type of [undefined, 8]) {
+  test(`an object without several items and with media type ${type} is not a post`, () => {
+    assert.equal(postIn({ ...mention, media_type: type }), null);
+  });
+}
+
+const LONG = "Abcdefghij".repeat(4);
+const postNamedShort = (wantedLength) => {
+  const wanted = LONG.slice(0, wantedLength);
+  // the page also names the long code of its address
+  const { insta, document } = load(data({ route: { shortcode: wanted }, items: [post({ code: LONG.slice(0, 11) })] }));
+  return insta.postIn(document, wanted);
+};
+
+for (const length of [29, 40]) {
+  test(`a private code of ${length} characters finds the post that the data names by its beginning`, () => {
+    assert.equal(postNamedShort(length)?.status, "ok");
+  });
+}
+
+test("a code of 28 characters is not private, so a post named by its beginning is another one", () => {
+  assert.equal(postNamedShort(28), null);
 });

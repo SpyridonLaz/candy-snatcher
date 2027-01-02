@@ -24,7 +24,7 @@ async function look(tabId, func, args = []) {
 /** Everything in an Instagram post comes with its page. */
 async function readInstagramPost(tabId, url) {
   await visit(tabId, url);
-  return (await run(tabId, () => CandyParse.readPost(), "instagram")) || { status: "unreadable" };
+  return (await run(tabId, (code) => CandyParse.readPost(code), "instagram", [url.match(/\/p\/([\w-]+)/)?.[1] || ""])) || { status: "unreadable" };
 }
 
 /** One post as {status, pictures, author}. cut: there may be more pictures than these. */

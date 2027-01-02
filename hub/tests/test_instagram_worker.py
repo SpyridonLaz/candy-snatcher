@@ -16,7 +16,9 @@ CODE = "Creel_code-1"
 
 
 def add_reel(library, code=CODE, title="A reel", **request):
-    library.add_item("instagram", code, instagram.video_url(code), title, True, json.dumps(request) if request else "")
+    library.add_item("instagram", code, instagram.video_url(code), title, True)
+    if request:
+        library._write("UPDATE items SET request=? WHERE site='instagram' AND site_id=?", (json.dumps(request), code))
 
 
 def item(library, code=CODE, site="instagram"):
@@ -303,3 +305,37 @@ def test_what_instagram_says_through_yt_dlp_is_understood(message, kind):
 def test_fetching_a_picture_from_elsewhere_names_instagram(tmp_path):
     with pytest.raises(GiveUp, match="not a picture on Instagram"):
         photos.fetch("https://evil.example/a.jpg", tmp_path / "a", lambda: None, name="Instagram")
+
+
+# Bit Burrow's limit on paths
+LONG_CODE = "Abcdefghij" * 6
+
+
+@pytest.fixture
+def deep_archive(tmp_path_factory, library):
+    """An archive folder with the longest path the app allows."""
+    base = tmp_path_factory.mktemp("a")
+    folder = base / ("x" * (120 - len(str(base)) - 1))
+    folder.mkdir()
+    assert len(str(folder)) == 120
+    library.set("archive_dir", str(folder))
+    return folder
+
+
+def test_a_video_of_a_long_post_stays_under_200_characters(library, deep_archive):
+    add_reel(library, f"{LONG_CODE}.200", "A very long title " * 20, part=200)
+    make_worker(library, FakeDownload()).step()
+    [path] = videos(deep_archive)
+    assert path.name.endswith(f"[{instagram.file_tag(LONG_CODE)}.200].mp4")
+    assert len(str(path)) < 200
+
+
+def test_pictures_of_a_long_post_stay_under_200_characters(library, deep_archive):
+    photo = "3" * 19
+    library.add_item("instagram", LONG_CODE, instagram.video_url(LONG_CODE), "A very long title " * 20, False)
+    assert library.want_post(LONG_CODE, photos.request_for(
+        [{"id": photo, "url": "https://scontent.cdninstagram.com/a.jpg"}], "A very long name " * 10, "", True))
+    pictures_worker(library, []).step()
+    [path] = (deep_archive / "Instagram").rglob("*.jpg")
+    assert path.name.endswith(f"[{instagram.file_tag(LONG_CODE)}-{photo}].jpg")
+    assert len(str(path)) < 200

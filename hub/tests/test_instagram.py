@@ -1,6 +1,8 @@
 """Instagram Saved on the hub's side: addresses, what the extension sends, and what the library keeps."""
 
 import json
+import re
+import sqlite3
 
 import pytest
 
@@ -286,8 +288,8 @@ def test_a_report_for_an_unknown_site_is_refused(ext):
 
 # an item that was already known turns out to be a post
 def known(library, status, request="", skipped=False):
-    library.add_item("instagram", CODE, PAGE.format(CODE), "Known", True, request)
-    library._write("UPDATE items SET status=?, error='old', skipped=? WHERE site_id=?", (status, int(skipped), CODE))
+    library.add_item("instagram", CODE, PAGE.format(CODE), "Known", True)
+    library._write("UPDATE items SET status=?, error='old', skipped=?, request=? WHERE site_id=?", (status, int(skipped), request, CODE))
 
 
 def state_of(library):
@@ -330,3 +332,69 @@ def test_a_failed_video_from_a_page_is_adopted_and_joins_the_posts(ext, library)
     old = web_item(library, PAGE.format(CODE), status="failed")
     send(ext, [post(CODE)])
     assert (rows(library)[CODE]["id"], state_of(library)) == (old, ("unsupported", "", ""))
+
+
+# a post and its further videos are stored together
+def test_an_error_while_adding_a_video_leaves_the_post_untouched(ext, library):
+    send(ext, [post(CODE)])
+    before = rows(library)
+    library._write("CREATE TRIGGER broken BEFORE INSERT ON items WHEN NEW.site_id LIKE '%.3' BEGIN SELECT RAISE(ABORT, 'broken'); END")
+    with pytest.raises(sqlite3.Error):
+        service.take_post(library, CODE, '{"pictures": []}', [2, 3])
+    assert rows(library) == before
+    library._write("DROP TRIGGER broken")
+    assert service.take_post(library, CODE, '{"pictures": []}', [2, 3])
+    assert list(rows(library)) == [CODE, f"{CODE}.2", f"{CODE}.3"]
+
+
+def test_a_video_named_twice_without_pictures_is_only_the_post_itself(ext, library):
+    send(ext, [post(CODE)])
+    pictures_of(ext, CODE, [], [2, 2])
+    assert list(rows(library)) == [CODE]
+
+
+def test_a_skipped_post_is_not_opened_again(ext, library):
+    send(ext, [post(CODE)])
+    assert library.skip(rows(library)[CODE]["id"])
+    assert library.posts_to_read(site="instagram") == [] and library.waiting_posts() == 0
+
+
+def test_a_pasted_link_of_a_video_sent_from_its_page_before_is_not_a_second_item(library, worker):
+    old = web_item(library, PAGE.format(REEL), status="done")
+    assert service.take(library, worker, {"how": "page", "page": PAGE.format(REEL)}) == "known"
+    [row] = library._rows("SELECT * FROM items")
+    assert (row["id"], row["site"], row["site_id"]) == (old, "instagram", REEL)
+
+
+def test_of_two_page_videos_of_a_post_the_finished_one_is_adopted(ext, library):
+    for number, status in enumerate(["failed", "done"]):
+        page = PAGE.format(REEL) + f"?try={number}"
+        library.snatch(snatch.SITE, f"web-{number}", page, "From the page", json.dumps({"how": "page", "url": page}))
+        library._write("UPDATE items SET status=? WHERE site='web' AND site_id=?", (status, f"web-{number}"))
+    send(ext, [reel(REEL)])
+    assert rows(library)[REEL]["status"] == "done"
+    assert [row["status"] for row in library._rows("SELECT status FROM items WHERE site='web'")] == ["failed"]
+
+
+# short names for long codes
+LONG = "Abcdefghij" * 6  # 60 characters, as private posts have
+
+
+def test_a_code_of_15_characters_keeps_its_name():
+    assert instagram.file_tag(LONG[:15]) == f"ig-{LONG[:15]}"
+    assert instagram.file_tag(f"{LONG[:15]}.12") == f"ig-{LONG[:15]}.12"
+
+
+@pytest.mark.parametrize("length", [16, 60])
+def test_a_longer_code_is_11_characters_and_a_hash(length):
+    tag = instagram.file_tag(LONG[:length])
+    assert re.fullmatch(rf"ig-{LONG[:11]}-[0-9a-f]{{8}}", tag)
+    assert tag == instagram.file_tag(LONG[:length])
+
+
+def test_long_codes_with_the_same_beginning_get_different_names():
+    assert instagram.file_tag(LONG[:16]) != instagram.file_tag(LONG[:17])
+
+
+def test_a_video_of_a_long_post_keeps_its_place_in_the_name():
+    assert instagram.file_tag(f"{LONG}.3") == f"{instagram.file_tag(LONG)}.3"

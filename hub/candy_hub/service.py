@@ -24,11 +24,10 @@ def take_post(library: Library, code: str, pictures: str, videos: list[int], tit
     The pictures stay one item; every video is one of its own, because the library knows one file per video."""
     videos = list(dict.fromkeys(videos))
     own = pictures or json.dumps({"part": videos.pop(0)})
-    if not library.want_post(code, own, title):
-        return False
     parts = [instagram.part_id(code, place) for place in videos]
-    for place, part in zip(videos, parts):
-        library.add_item(instagram.SITE, part, instagram.video_url(code, place), title, True, json.dumps({"part": place}))
+    others = [(part, instagram.video_url(code, place), json.dumps({"part": place})) for place, part in zip(videos, parts)]
+    if not library.want_post(code, own, title, others):
+        return False
     if parts:
         library.slot_in(instagram.SITE, [code, *parts])  # next to the rest of their post
     return True

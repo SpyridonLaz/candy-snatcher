@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import urlsplit
 
@@ -41,7 +42,11 @@ def part_id(code: str, place: int) -> str:
 
 
 def file_tag(site_id: str) -> str:
-    return f"ig-{site_id}"
+    """Private posts have long codes; those are shortened, so paths stay within Bit Burrow's limit."""
+    code, dot, place = site_id.partition(".")
+    if len(code) > 15:
+        code = f"{code[:11]}-{hashlib.sha256(code.encode()).hexdigest()[:8]}"
+    return f"ig-{code}{dot}{place}"
 
 
 def video_url(code: str, place: int = 0) -> str:

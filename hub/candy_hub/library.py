@@ -272,13 +272,13 @@ class Library:
         return self._rows("SELECT at, agent, what, outcome FROM agent_log ORDER BY id DESC LIMIT ?", (most,))
 
     # items
-    def add_item(self, site: str, site_id: str, source_url: str, title: str, supported: bool, request: str = "") -> bool:
+    def add_item(self, site: str, site_id: str, source_url: str, title: str, supported: bool) -> bool:
         """Add an item once. Returns False when the library already has it."""
         return (
             self._write(
-                "INSERT INTO items (site, site_id, status, source_url, title, added_at, request) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (site, site_id) DO NOTHING",
-                (site, site_id, "queued" if supported else "unsupported", source_url, title, time.time(), request),
+                "INSERT INTO items (site, site_id, status, source_url, title, added_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (site, site_id) DO NOTHING",
+                (site, site_id, "queued" if supported else "unsupported", source_url, title, time.time()),
             ).rowcount
             > 0
         )
@@ -513,12 +513,20 @@ class Library:
         """Posts whose pictures did not arrive, so the browser has to read them again."""
         return self._rows("SELECT COUNT(*) AS n FROM items WHERE site='facebook' AND site_id LIKE 'link-%' AND status='failed' AND NOT skipped")[0]["n"]
 
-    def want_post(self, site_id: str, request: str, title: str = "") -> bool:
-        """The browser read an Instagram post, so it waits for its download: its pictures, or its only video."""
-        return self._write(
-            "UPDATE items SET status='queued', request=?, title=COALESCE(NULLIF(?, ''), title), error='', attempts=0, next_try_at=0 "
-            f"WHERE site_id=? AND {self._POST}", (request, title, site_id),
-        ).rowcount > 0
+    def want_post(self, site_id: str, request: str, title: str = "", parts: list[tuple[str, str, str]] | None = None) -> bool:
+        """The browser read an Instagram post, so it waits for its download: its pictures, or its only video.
+        parts: id, address and request of its other videos, which become items of their own. All of it or nothing."""
+        with self._lock, self._db:
+            found = self._db.execute(
+                "UPDATE items SET status='queued', request=?, title=COALESCE(NULLIF(?, ''), title), error='', attempts=0, next_try_at=0 "
+                f"WHERE site_id=? AND {self._POST}", (request, title, site_id),
+            ).rowcount > 0
+            if found:
+                self._db.executemany(
+                    "INSERT INTO items (site, site_id, status, source_url, title, added_at, request) VALUES ('instagram', ?, 'queued', ?, ?, ?, ?) "
+                    "ON CONFLICT (site, site_id) DO NOTHING", [(part, url, title, time.time(), wanted) for part, url, wanted in parts or []],
+                )
+            return found
 
     def as_post(self, site_id: str) -> None:
         """A link the user sent turns out to be a post with several items, so the browser has to read it first."""

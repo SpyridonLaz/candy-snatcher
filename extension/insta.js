@@ -8,6 +8,9 @@
   const needsUser = () =>
     BARRED.test(location.pathname) || Boolean(document.querySelector('input[type="password"]')) ||
     Boolean(document.querySelector('[role="dialog"]')); // whatever Instagram wants to say, the user should read it
+  // "Please wait a few minutes before you try again" comes as bare text, without any data.
+  const bare = () => document.readyState === "complete" && !document.querySelector('script[type="application/json"]');
+  const LOOK_AGAIN = 2500; // a warning may come a moment after the page
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const codeOf = (href) => {
     try { return new URL(href, "https://www.instagram.com/").pathname.match(CODE)?.[1] || null; } catch { return null; }
@@ -54,9 +57,11 @@
 
   async function findSaved(limit = 20000) {
     for (const until = Date.now() + limit; Date.now() < until; await sleep(1000)) {
-      if (needsUser()) return { status: "login" };
+      if (needsUser() || bare()) return { status: "login" };
       const url = savedAddress(document);
-      if (url) return { status: "ok", url };
+      if (!url) continue;
+      await sleep(LOOK_AGAIN);
+      return needsUser() ? { status: "login" } : { status: "ok", url };
     }
     return { status: "empty" };
   }
@@ -67,9 +72,9 @@
   /** What the post with this code holds, or null when the page does not say. Videos by their place in the post. */
   function postIn(page, code) {
     let post = null;
-    search(page, code, (value) => {
+    search(page, code.slice(0, 11), (value) => {
       const same = typeof value.code === "string" && value.code.length >= 5 && (value.code === code || code.startsWith(value.code) && code.length > 28);
-      if (same && (value.carousel_media?.length || (value.media_type !== 8 && value.image_versions2?.candidates?.length))) post = value;
+      if (same && (value.carousel_media?.length || ([1, 2].includes(value.media_type) && value.image_versions2?.candidates?.length))) post = value;
       return Boolean(post);
     });
     if (!post) return null;
@@ -89,12 +94,16 @@
     };
   }
 
-  async function readPost(limit = 15000) {
+  /** wanted: the code of the post that was opened; a slow page may still show the one before it. */
+  async function readPost(wanted, limit = 15000) {
     for (const until = Date.now() + limit; Date.now() < until; await sleep(700)) {
       if (needsUser()) return { status: "login" };
-      const code = codeOf(location.href);
-      const post = code && postIn(document, code);
-      if (post) return post;
+      if (codeOf(location.href) !== wanted) continue;
+      if (bare()) return { status: "login" };
+      const post = postIn(document, wanted);
+      if (!post) continue;
+      await sleep(LOOK_AGAIN);
+      return needsUser() ? { status: "login" } : post;
     }
     return { status: "unreadable" };
   }

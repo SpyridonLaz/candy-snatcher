@@ -66,7 +66,7 @@ def wanted(item: dict) -> dict | None:
 def tag(item: dict, photo: str) -> str:
     """For the file name: the post and the site's id of the photo, so it is found again when the post changed."""
     if item.get("site", facebook.SITE) != facebook.SITE:
-        return f"{snatch.SAVED[item['site']].file_tag(item['site_id'])}-{photo}"
+        return f"ig-{item['site_id'][:11]}-{photo}"  # private posts have longer codes; the photo's id is enough to tell them apart
     return f"fb-{item['site_id'].removeprefix('link-')[:8]}-{photo}"
 
 

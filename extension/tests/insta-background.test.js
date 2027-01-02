@@ -132,7 +132,7 @@ test("items, progress and the end of an import are sent on as Instagram's", asyn
   await bg.settle();
   assert.deepEqual(bg.posted(), [{ site: "instagram", items: ITEMS, read: { at: 5, list: ["REEL_1"] } }]);
   assert.ok(bg.reports().every((report) => report.site === "instagram"));
-  assert.equal(bg.reports().at(-1).text, "Import finished: 2 saved items read.");
+  assert.equal(bg.reports().at(-1).text, "Import finished: 2 saved items read. If you saved more than that, run it again later.");
   assert.deepEqual(bg.calls.removed, [1]);
   assert.equal(bg.local.imported, undefined);
 });
@@ -228,7 +228,7 @@ async function gather(posts, read = () => READ) {
     tab.inFront ||= Boolean(active);
   };
   bg.chrome.tabs.get = async (id) => ({ id, status: "complete", active: false });
-  bg.context.CandyParse = { readPost: async () => read(tab.url) };
+  bg.context.CandyParse = { readPost: async (wanted) => read(tab.url, wanted) };
   bg.chrome.scripting.executeScript = async ({ files, func, args = [] }) =>
     (files ? (bg.calls.injected.push(plain(files)), []) : [{ result: await func(...args) }]);
   await bg.context.gatherPictures("instagram");
@@ -321,3 +321,117 @@ for (const state of [{ busy: true }, { importing: true }]) {
     assert.deepEqual([$("import-instagram").disabled, $("check-instagram").disabled], [true, true]);
   });
 }
+
+test("the page of a post is asked for the code of the address that was opened", async () => {
+  const wanted = [];
+  await gather(POSTS.slice(0, 2), (url, code) => { wanted.push(code); return READ; });
+  assert.deepEqual(wanted, ["POST_1", "POST_2"]);
+});
+
+/** The real insta.js on a post's page; a dialog comes while it looks a second time. */
+function realPage(url, wanted, lateDialog) {
+  const { document } = new JSDOM(`<script type="application/json">${JSON.stringify({ code: wanted, media_type: 1,
+    image_versions2: { candidates: [{ width: 1, height: 1, url: "https://x.cdninstagram.com/1.jpg" }] } })}</script>`).window;
+  let now = 0;
+  const context = vm.createContext({
+    document, location: new URL(url), URL, Date: { now: () => now },
+    setTimeout: (resolve, ms) => {
+      now += ms;
+      if (lateDialog && ms === 2500) document.body.innerHTML = '<div role="dialog">Slow down</div>';
+      setImmediate(resolve);
+    },
+  });
+  vm.runInContext(source("insta.js"), context);
+  return context.CandyParse.readPost(wanted);
+}
+
+for (const [late, visited, saved] of [[true, 1, 0], [false, 7, 7]]) {
+  test(`saving posts ${late ? "stops at the first post when a dialog comes late" : "goes through every post without a dialog"}`, async () => {
+    const { bg, tab, sent } = await gather(POSTS, (url, wanted) => realPage(url, wanted, late));
+    assert.deepEqual([tab.visited.length, sent().length, bg.calls.notifications.length], [visited, saved, late ? 1 : 0]);
+  });
+}
+
+// Stop while the Saved address is looked up or the list is read
+/** Runs stop() once, at the given moment of the run. */
+function stopAt(bg, moment, stop) {
+  let done = false;
+  const once = async () => { if (!done) { done = true; await stop(); for (let i = 0; i < 20; i++) await tick(); } };
+  const { update } = bg.chrome.tabs;
+  const { executeScript } = bg.chrome.scripting;
+  bg.chrome.tabs.update = async (...args) => { if (moment === "address") await once(); return update(...args); };
+  bg.chrome.scripting.executeScript = async (what) => {
+    if (moment === "list" && String(what.func).includes("readOnce")) await once();
+    return executeScript(what);
+  };
+}
+
+const STOPS = {
+  "the popup's button": (bg) => bg.send({ type: "stop" }),
+  "the hub's order": (bg) => bg.calls.sockets[0].receive({ do: "stop" }),
+};
+
+for (const [who, stop] of Object.entries(STOPS)) {
+  for (const [what, moment, text, pages] of [
+    ["check", "address", "Check stopped.", [FOUND, FOUND, LIST]],
+    ["check", "list", "Check stopped.", [FOUND, LIST, FOUND, LIST]],
+    ["import", "address", "Import stopped before it began.", [FOUND, FOUND]],
+  ]) {
+    test(`Stop by ${who} during the ${moment} step of a ${what} sends nothing, closes the tab and says so`, async () => {
+      const bg = load({ pages });
+      await bg.settle();
+      bg.calls.sockets[0].open();
+      await bg.settle();
+      stopAt(bg, moment, () => stop(bg));
+      await press(bg, what);
+      assert.equal(bg.posted().length, 0);
+      assert.deepEqual(bg.calls.removed, [1]);
+      assert.deepEqual(bg.reports().at(-1), { kind: what, site: "instagram", text });
+      assert.equal(bg.session.importTab, undefined);
+      // the next start is not stopped by the old press
+      await press(bg, what);
+      assert.equal(bg.calls.created.length, 2);
+      if (what === "check") assert.equal(bg.posted().length, 1);
+      else assert.equal(bg.session.importSite, "instagram");
+    });
+  }
+}
+
+test("a check during an Instagram import opens no second tab", async () => {
+  const bg = load();
+  await press(bg, "import");
+  bg.chrome.tabs.sendMessage = async () => true; // the import answers that it is still running
+  await press(bg, "check");
+  assert.equal(bg.calls.created.length, 1);
+  assert.equal(bg.posted().length, 0);
+});
+
+test("a sign-in while an import starts is notified and the tab stays for the user", async () => {
+  const bg = load({ pages: [{ status: "login" }] });
+  await press(bg, "import");
+  assert.deepEqual([bg.reports().at(-1).kind, bg.reports().at(-1).site], ["problem", "instagram"]);
+  assert.match(bg.reports().at(-1).text, /^Instagram showed a sign-in/);
+  assert.equal(bg.calls.notifications.length, 1);
+  assert.deepEqual([bg.calls.removed, bg.session.importTab], [[], undefined]);
+});
+
+for (const [what, done, text] of [
+  ["a stopped import", { outcome: "stopped", unread: [] }, "Import stopped: 2 saved items read."],
+  ["an import with a list not read to the end", { outcome: "done", unread: ["All"] },
+    "Import not complete. Run it again later to get the rest. 2 saved items read. Not read to the end: All."],
+]) {
+  test(`${what} does not get the sentence about having saved more`, async () => {
+    const bg = load();
+    await press(bg, "import");
+    await bg.send({ type: "import-done", found: 2, collections: 0, empty: [], ...done }, { id: "me", tab: { id: 1 } });
+    await bg.settle();
+    assert.equal(bg.reports().at(-1).text, text);
+  });
+}
+
+test("a finished Facebook import does not get the sentence about having saved more", async () => {
+  const bg = loadBackground({ session: { importTab: 1, importSite: "facebook" } });
+  await bg.context.importDone({ outcome: "done", found: 2 });
+  await bg.settle();
+  assert.equal(bg.reports().at(-1).text, "Import finished: 2 saved items read, 0 collections.");
+});
