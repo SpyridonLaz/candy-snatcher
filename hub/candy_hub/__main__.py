@@ -107,6 +107,11 @@ def main() -> None:
     except Exception:
         log.exception("The window failed, so the hub stops")
     finally:
+        for name, one in (("voice conversation", hub.voice), ("chat", hub.chat)):  # the microphone first
+            try:
+                one.close()
+            except Exception:
+                log.exception("The %s did not end as it should", name)
         # Downloads first: while the port is held, no second hub can open the same library.
         if not worker.stop():
             log.warning("A download did not end in time; it starts again next time")

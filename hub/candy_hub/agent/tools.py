@@ -81,6 +81,11 @@ def _site(row: dict) -> str:
         return snatch.SITE
 
 
+def plain_link(link: str) -> str:
+    """The same address always written the same way, so it can be compared and shown."""
+    return quote(files.clean_text(link).strip(), safe=string.ascii_letters + string.digits + string.punctuation)
+
+
 def _link(link: str) -> str:
     """The address as it will be used and shown. Raises ValueError with the reason when it can't be saved."""
     link = files.clean_text(link).strip()
@@ -88,7 +93,7 @@ def _link(link: str) -> str:
         raise ValueError("not a usable web address")
     if not urlsplit(link).netloc.isascii():
         raise ValueError("write the site's name in plain letters")
-    link = quote(link, safe=string.ascii_letters + string.digits + string.punctuation)
+    link = plain_link(link)
     if not facebook.id_in(link) and not snatch.supported(link):
         raise ValueError("this page can't be fetched by its address; the user can snatch it with the browser extension")
     return link
@@ -105,6 +110,7 @@ class Agents:
         self._turned: list[float] = []  # when an agent used the window
         self.requests = Requests()
         self.window: Window | None = None
+        self.listeners: dict[int, Callable[..., None]] = {}  # for agents in the window, by id: (what, outcome, result="")
         self.on_request: Callable[[], None] = lambda: None  # a new question for the user; may come from any thread
 
     # for the window
@@ -129,6 +135,11 @@ class Agents:
 
     def disconnect(self, agent_id: int) -> None:
         self._library.remove_agent(agent_id)
+        self.leave(agent_id)
+
+    def leave(self, agent_id: int) -> None:
+        """It has no open questions any more, and can't ask new ones."""
+        self.listeners.pop(agent_id, None)
         self.requests.drop(agent_id)
 
     def answer(self, request_id: str, allow: bool) -> str:
@@ -136,14 +147,20 @@ class Agents:
         one = self.requests.answer(request_id, allow)
         if one is None:
             raise ValueError("That question is no longer open.")
-        self._library.log_agent(one.agent, one.title, {"done": "allowed"}.get(one.state, one.state))
+        outcome = {"done": "allowed"}.get(one.state, one.state)
+        self._library.log_agent(one.agent, one.title, outcome)
+        if listener := self.listeners.get(one.agent_id):
+            listener(one.title, outcome, one.result)
         if one.state == "failed":
             raise ValueError(one.result)
         return one.result if allow else "Nothing was changed."
 
     # shared by the tools
     def note(self, who: dict, what: str, outcome: str = "done") -> None:
-        self._library.log_agent(who["name"], line(what), outcome)
+        what = line(what)
+        self._library.log_agent(who["name"], what, outcome)
+        if listener := self.listeners.get(who["id"]):
+            listener(what, outcome)
 
     def _rows(self, ids: list[int]) -> list[dict]:
         found = (self._library.item(item_id) for item_id in dict.fromkeys(ids) if 0 < item_id < 2**63)
@@ -284,7 +301,7 @@ class Agents:
         return {"paused": paused, "why_nothing_starts": no_paths(waiting[1]) if waiting else ""}
 
     def add_links(self, who: dict, links: list[str]) -> dict:
-        """Always asks: a page could tell the agent to open an address that carries the user's data."""
+        """Asks, unless the user typed every one of them: a title could tell the agent to open an address that carries the user's data."""
         if not 0 < len(links) <= MOST_LINKS:
             raise ValueError(f"Give 1 to {MOST_LINKS} links at a time.")
         good, bad = [], []
@@ -302,7 +319,12 @@ class Agents:
             known = states.count("known")
             return f"{many(len(states) - known, 'link')} added to the downloads." + (f" {known} already known." if known else "")
 
-        answer = self._ask(who, f"Download {many(len(good), 'link')}", good, work)
+        title = f"Download {many(len(good), 'link')}"
+        if who.get("links", set()).issuperset(good) and self._may(len(good)):
+            answer = {"state": "done", "message": work()}
+            self.note(who, title)
+        else:
+            answer = self._ask(who, title, good, work)
         return answer | {"left_out": bad} if bad else answer
 
     def _pick(self, ids: list[int], fits: Callable[[dict], bool], otherwise: str) -> list[dict]:

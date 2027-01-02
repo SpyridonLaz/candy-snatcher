@@ -17,13 +17,14 @@ Closing the window keeps it running; quit from the icon near the clock. Starting
 `--background` starts without showing the window. `--headless` (no window or icon) is for testing.
 
 ## Keys
+Ctrl+J: ask Claude. Ctrl+M: talk with Claude, and end the conversation.
 Library: arrows and Enter, Ctrl+F search, Ctrl + mouse wheel picture size, Ctrl+1/2/3 library, downloads, settings.
 Player: Space play or pause, ←/→ 5 seconds, ↑/↓ or mouse wheel previous or next video, M mute, +/− volume, R repeat, I about, F full screen, Esc back.
 
 ## Files
 - Videos: `<archive>\Facebook\<creator>\<date> <title> [fb-<id>].mp4`
 - `<archive>\.candy-snatcher\` (unfinished downloads), `.burrowlink\` and `Candy Snatcher library\` belong to the hub and Bit Burrow
-- Settings, library, log, still pictures and programs installed from Settings (`tools\`): `%USERPROFILE%\.candy-snatcher\`
+- Settings, library, log, still pictures and programs installed from Settings (`tools\`), the voice conversation (`voice\`, 1.1 GB): `%USERPROFILE%\.candy-snatcher\`
 
 ## Tests
 ```powershell

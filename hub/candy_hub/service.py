@@ -8,10 +8,12 @@ from pathlib import Path
 
 from . import autostart, burrow, downloader, extension_folder, facebook, files, snatch
 from .access import Access
+from .agent.chat import Chat
 from .agent.tools import Agents
 from .library import Library
 from .link import Link
 from .tools import Tools
+from .voice.calls import Calls
 from .worker import Worker
 
 
@@ -42,6 +44,8 @@ class Hub:
         self._backup = burrow.BackupStatus()
         self.tools = Tools(on_installed=lambda: worker.wake())
         self.agents = Agents(self)
+        self.chat = Chat(self)
+        self.voice = Calls(self.chat, library)
 
     def state(self) -> dict:
         archive = self.library.get("archive_dir")

@@ -33,6 +33,17 @@ def tools_dir() -> Path:
     return data_dir() / "tools"
 
 
+def voice_dir() -> Path:
+    """What is needed to understand and speak (voice/parts.py)."""
+    return data_dir() / "voice"
+
+
+def chat_offered() -> bool:
+    """The chat starts the user's own Claude Code. Whether an app for everybody may do that is not clear from Anthropic's terms
+    (.agentic/decisions.md), so the packaged app only has it where the user put this file."""
+    return not getattr(sys, "frozen", False) or (data_dir() / "claude-chat.on").is_file()
+
+
 def find_ffmpeg() -> str | None:
     """The one that came with the app, else installed from Settings, from PATH, or from winget's folder when PATH is not refreshed yet."""
     if (packed := getattr(sys, "_MEIPASS", None)) and (ours := Path(packed) / "ffmpeg.exe").is_file():

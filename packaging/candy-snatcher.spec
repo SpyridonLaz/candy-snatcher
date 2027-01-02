@@ -1,6 +1,8 @@
 # Builds dist/candy-snatcher/ with PyInstaller. Run through packaging/build.ps1.
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, copy_metadata
+
 root = Path(SPECPATH).parent
 app = root / "hub" / "candy_hub" / "app"
 extension = root / "extension"
@@ -9,6 +11,8 @@ datas = [(str(path), str(Path("candy_hub/app") / path.parent.relative_to(app))) 
 datas += [(str(path), "extension") for pattern in ("*.js", "*.html", "*.css", "manifest.json") for path in extension.glob(pattern)]
 datas += [(str(path), "extension/icons") for path in (extension / "icons").glob("*.png")]
 datas += [(str(root / "THIRD-PARTY.md"), ".")]
+# Voice: what turns sound into the speech model's input, and the version it looks up when it loads.
+datas += collect_data_files("onnx_asr") + copy_metadata("onnx_asr")
 
 # mutagen: GPL, and only used by yt-dlp for cover pictures, which we don't write.
 a = Analysis(

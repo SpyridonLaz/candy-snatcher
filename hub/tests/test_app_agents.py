@@ -151,6 +151,17 @@ def test_the_card_answers_only_after_it_settled_and_again_for_the_next(qapp, win
     assert done == ["First"] and warnings == []
 
 
+def test_a_card_that_moved_up_or_down_settles_again(qapp, window, warnings, filled):
+    desktop = window()
+    ready(qapp, desktop)
+    ask(qapp, desktop, "Skip 1 item", [])
+    pump(qapp, lambda: card(desktop).property("ready"))
+    across = card(desktop).x()
+    desktop.window.setHeight(desktop.window.height() - 60)
+    pump(qapp, lambda: not card(desktop).property("ready"), 2)
+    assert card(desktop).x() == across and warnings == []
+
+
 def test_a_question_is_told_by_the_tray_when_the_window_is_not_in_front(qapp, window, filled, monkeypatch):
     told = []
     desktop = window(show=False)

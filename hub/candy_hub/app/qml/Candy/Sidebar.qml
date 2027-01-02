@@ -8,7 +8,9 @@ Rectangle {
     property string kind             // videos, pictures or both ("")
     property string site             // all videos of one site; "": not chosen
     property string folded: "[]"     // the sites whose videos and pictures are folded away, as JSON
+    property bool talking: false     // the chat is open
     signal chosen(string where, string which, string site)
+    signal chatWanted()
     readonly property var rows: {
         const all = []
         for (const one of hub.groups) {
@@ -83,6 +85,14 @@ Rectangle {
             Layout.fillWidth: true
             Layout.bottomMargin: Theme.s
             onOpened: sidebar.chosen("downloads", "", "")
+        }
+        NavItem {
+            visible: chat.state.offered
+            Layout.fillWidth: true
+            glyph: "\ue8bd"; text: "Ask Claude"
+            checked: sidebar.talking
+            onClicked: sidebar.chatWanted()
+            Tip { visible: parent.hovered; text: "Ask Claude (Ctrl+J)" }
         }
         NavItem {
             Layout.fillWidth: true

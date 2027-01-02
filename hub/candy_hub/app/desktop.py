@@ -19,8 +19,10 @@ from .. import autostart, config, extension_folder
 from ..service import Hub
 from .background import Background
 from .bridge import Bridge
+from .chat import ChatList
 from .pictures import PictureProvider, Pictures
 from .videos import VideoList
+from .voice import VoiceLink
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +88,8 @@ class Desktop:
         self.background = Background()
         self.pictures = Pictures(hub.library)
         self.bridge = Bridge(hub, self.background)
+        self.chat = ChatList(hub.chat, self.background)
+        self.voice = VoiceLink(hub.voice, self.background)
         self.lists = {
             name: VideoList(hub.library, self.background, status)
             for name, status in {"videos": "done", "queued": "queued", "failed": "failed", "unsupported": "unsupported", "skipped": "skipped"}.items()
@@ -97,6 +101,8 @@ class Desktop:
         self.engine.addImageProvider("pictures", PictureProvider(self.pictures))
         context = self.engine.rootContext()
         context.setContextProperty("hub", self.bridge)
+        context.setContextProperty("chat", self.chat)
+        context.setContextProperty("voice", self.voice)
         context.setContextProperty("calm", _calm())
         for name, model in self.lists.items():
             context.setContextProperty(name, model)
