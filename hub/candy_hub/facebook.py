@@ -7,11 +7,15 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 SITE = "facebook"
+NAME = "Facebook"
+HOST = "facebook.com"
 FOLDER = "Facebook"
 EXTRACTORS = [r"facebook.*"]
 
 # A long-standing public video (CNN, 2016). Used to tell "Facebook refuses everyone" from "this post is private".
 PUBLIC_VIDEO = "10155529876156509"
+
+CREATOR_PAGE = re.compile(r"https://www\.facebook\.com/[\w.%/-]{1,200}")
 
 _VIDEO_ID = re.compile(r"[0-9]{5,25}")
 
@@ -61,3 +65,16 @@ def link_id(url: object) -> str | None:
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return None
     return "link-" + hashlib.sha256(url.encode()).hexdigest()[:24]
+
+
+def read_entry(entry: dict) -> tuple[str, str, bool] | None:
+    """A saved item from the browser as (id, address, whether it is a video), or None when it is unusable."""
+    if is_video_id(entry.get("id")):
+        return entry["id"], video_url(entry["id"]), True
+    site_id = link_id(entry.get("url"))
+    return (site_id, entry["url"], False) if site_id else None
+
+
+def read_key(key: object) -> str | None:
+    """The same for the keys of the whole list: an id or an address."""
+    return key if is_video_id(key) else link_id(key)

@@ -1,0 +1,305 @@
+"""Downloading from Instagram: the queue, its rests, pictures of posts, and what yt-dlp is asked."""
+
+import json
+
+import pytest
+
+from candy_hub import config, downloader, instagram, photos, snatch
+from candy_hub.downloader import ConnectionProblem, DownloadProblem, GiveUp, NeedsLogin, NoVideo, RateLimited
+from candy_hub.worker import Worker
+from helpers import FakeDownload, add, fake_details, make_worker, videos
+from test_downloader import produces, ydl  # noqa: F401  (fixtures)
+from test_photos import jpg_bytes
+
+pytestmark = pytest.mark.usefixtures("free_space")
+CODE = "Creel_code-1"
+
+
+def add_reel(library, code=CODE, title="A reel", **request):
+    library.add_item("instagram", code, instagram.video_url(code), title, True, json.dumps(request) if request else "")
+
+
+def item(library, code=CODE, site="instagram"):
+    [row] = library._rows("SELECT * FROM items WHERE site=? AND site_id=?", (site, code))
+    return row
+
+
+def failing(error):
+    return FakeDownload(raises=error)
+
+
+class PerSite(FakeDownload):
+    """Instagram raises `error`, everything else works."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def __call__(self, url, folder, extractors, on_progress, **more):
+        self.raises = self.error if "instagram.com" in url else None
+        return super().__call__(url, folder, extractors, on_progress, **more)
+
+
+def instagram_calls(download):
+    return [url for url, *_ in download.calls if "instagram.com" in url]
+
+
+# a video
+def test_a_reel_is_saved_under_instagram_with_its_code(library, archive):
+    add_reel(library)
+    download = FakeDownload()
+    make_worker(library, download).step()
+    [path] = videos(archive)
+    assert path.relative_to(archive).parts[:2] == ("Instagram", "Some Creator")
+    assert path.name.endswith(f"[ig-{CODE}].mp4")
+    assert download.calls == [(instagram.video_url(CODE), download.calls[0][1], instagram.EXTRACTORS)]
+    assert download.more == [{"site": "Instagram", "part": 0}]
+
+
+def test_a_video_of_a_post_asks_for_its_place(library, archive):
+    add_reel(library, f"{CODE}.3", part=3)
+    download = FakeDownload()
+    make_worker(library, download).step()
+    assert download.more[0]["part"] == 3
+    assert videos(archive)[0].name.endswith(f"[ig-{CODE}.3].mp4")
+
+
+def test_the_login_is_lent_only_after_a_public_try_was_refused(library, archive, clock):
+    add_reel(library)
+    download = FakeDownload(raises=NeedsLogin("login"))
+    worker = make_worker(library, download)
+    worker.use_login("instagram.com", [{"name": "sessionid", "value": "v", "domain": ".instagram.com"}])
+    worker.step()
+    clock.now += 24 * 3600 - 60
+    download.raises = None
+    worker.step()
+    assert "cookies" not in download.more[0]
+    assert [cookie["name"] for cookie in download.more[1]["cookies"]] == ["sessionid"]
+    assert item(library)["status"] == "done"
+
+
+# no video after all
+def test_a_reel_without_a_video_joins_the_posts_without_an_error(library, archive):
+    add_reel(library)
+    worker = make_worker(library, failing(NoVideo("There is no video in this post.")))
+    assert worker.step()
+    assert (item(library)["status"], item(library)["error"]) == ("unsupported", "")
+    assert [row["site_id"] for row in library.posts_to_read(site="instagram")] == [CODE]
+
+
+def test_a_video_of_a_post_without_a_video_fails(library, archive):
+    add_reel(library, f"{CODE}.2", part=2)
+    make_worker(library, failing(NoVideo("There is no video in this post."))).step()
+    assert item(library, f"{CODE}.2")["status"] == "failed"
+    assert library.waiting_posts() == 0
+
+
+# rests
+def test_a_rate_limit_rests_instagram_only(library, archive, clock):
+    add_reel(library, "AAAAAAAA1")
+    add_reel(library, "BBBBBBBB2")
+    add(library)
+    download = PerSite(RateLimited("Instagram asked us to slow down."))
+    worker = make_worker(library, download)
+    assert worker.step() and worker.step()
+    assert item(library, "123456789", "facebook")["status"] == "done"
+    assert not worker.step()
+    assert instagram_calls(download) == [instagram.video_url("AAAAAAAA1")]
+    assert (item(library, "AAAAAAAA1")["status"], item(library, "AAAAAAAA1")["attempts"]) == ("queued", 0)
+    assert worker.waiting_reason()[0] == "hold" and "slow down" in worker.waiting_reason()[1]
+
+
+def test_a_resting_instagram_gives_no_reason_while_other_work_waits(library, archive, clock):
+    add_reel(library, "AAAAAAAA1")
+    worker = make_worker(library, PerSite(RateLimited("slow")))
+    worker.step()
+    add(library)
+    assert worker.waiting_reason() is None
+
+
+def test_the_rest_after_a_rate_limit_ends_by_itself(library, archive, clock):
+    add_reel(library)
+    download = FakeDownload(raises=RateLimited("slow"))
+    worker = make_worker(library, download)
+    worker.step()
+    download.raises = None
+    clock.now += config.RATE_LIMIT_DELAY + 1
+    assert worker.step() and item(library)["status"] == "done"
+
+
+def test_resume_ends_the_rest(library, archive, clock):
+    add_reel(library, "AAAAAAAA1")
+    add_reel(library, "BBBBBBBB2")
+    download = FakeDownload(raises=RateLimited("slow"))
+    worker = make_worker(library, download)
+    worker.step()
+    download.raises = None
+    worker.set_paused(False)
+    assert worker.waiting_reason() is None and worker.step()
+    assert item(library, "BBBBBBBB2")["status"] == "done"
+
+
+def reels(library, count):
+    for n in range(count):
+        add_reel(library, f"CODE-number-{n}")
+
+
+def test_three_failures_rest_instagram_when_the_public_video_is_refused_too(library, archive, clock):
+    reels(library, 4)
+    add(library)
+    asked = []
+    download = PerSite(DownloadProblem("refused"))
+    worker = make_worker(library, download, answers_fn=lambda url, extractors: asked.append((url, extractors)) or False)
+    for _ in range(4):
+        worker.step()
+    assert asked == [(instagram.video_url(instagram.PUBLIC_VIDEO), instagram.EXTRACTORS)]
+    assert len(instagram_calls(download)) == 3
+    assert item(library, "123456789", "facebook")["status"] == "done"
+    assert not worker.step()
+    assert "Instagram refused several downloads in a row" in worker.waiting_reason()[1]
+
+
+def test_instagram_goes_on_when_the_public_video_still_answers(library, archive, clock):
+    reels(library, 4)
+    download = FakeDownload(raises=DownloadProblem("private"))
+    worker = make_worker(library, download)
+    assert [worker.step() for _ in range(4)] == [True] * 4
+
+
+@pytest.mark.parametrize("between", [None, GiveUp("gone")])
+def test_an_answer_from_instagram_resets_its_failure_count(library, archive, clock, between):
+    reels(library, 5)
+    download = FakeDownload()
+    worker = make_worker(library, download, answers_fn=lambda *a: False)
+    for error in (DownloadProblem("x"), DownloadProblem("x"), between, DownloadProblem("x"), DownloadProblem("x")):
+        download.raises = error
+        assert worker.step()
+    assert worker.waiting_reason() is None
+
+
+def test_instagram_failures_do_not_count_against_facebook(library, archive, clock):
+    reels(library, 2)
+    add(library, "111111")
+    add(library, "222222")
+    download = FakeDownload(raises=DownloadProblem("x"))
+    asked = []
+    worker = make_worker(library, download, answers_fn=lambda url, e: asked.append(url) or False)
+    assert [worker.step() for _ in range(4)] == [True] * 4
+    assert asked == [] and worker.waiting_reason() is None
+
+
+def test_a_facebook_success_does_not_reset_instagrams_count(library, archive, clock):
+    add_reel(library, "AAAAAAAA1")
+    add_reel(library, "BBBBBBBB2")
+    add(library)
+    add_reel(library, "CCCCCCCC3")
+    add_reel(library, "DDDDDDDD4")
+    worker = make_worker(library, PerSite(DownloadProblem("x")), answers_fn=lambda *a: False)
+    assert [worker.step() for _ in range(4)] == [True] * 4
+    assert not worker.step()
+
+
+# pictures
+def pictures_worker(library, fetched, data=None, error=None):
+    def fetch(address, target, keep_going, **more):
+        fetched.append((address, more))
+        if error:
+            raise error
+        target.write_bytes(data or jpg_bytes())
+
+    return Worker(library, FakeDownload(), fake_details, lambda: True, lambda *a: True, fetch)
+
+
+def add_photo_post(library, *photo_ids, whole=True):
+    pictures = [{"id": one, "url": f"https://scontent.cdninstagram.com/{one}.jpg"} for one in photo_ids]
+    library.add_item("instagram", CODE, instagram.video_url(CODE), "A photo", False)
+    assert library.want_post(CODE, photos.request_for(pictures, "ann.b", "https://www.instagram.com/ann.b/", whole))
+
+
+def test_pictures_are_saved_under_instagram_with_post_and_photo(library, archive):
+    add_photo_post(library, "3000001", "3000002")
+    fetched = []
+    pictures_worker(library, fetched).step()
+    names = sorted(p.relative_to(archive).as_posix() for p in (archive / "Instagram").rglob("*.jpg"))
+    assert [name.split("/")[1] for name in names] == ["ann.b", "ann.b"]
+    assert [name.split("[")[1] for name in names] == [f"ig-{CODE}-3000001].jpg", f"ig-{CODE}-3000002].jpg"]
+    assert [more for _, more in fetched] == [{"name": "Instagram"}] * 2
+    assert item(library)["status"] == "done"
+    assert library.picture_files()[item(library)["id"]] and library.waiting_posts() == 0
+
+
+def test_a_post_whose_pictures_are_all_bad_goes_back_to_the_posts_with_the_reason(library, archive):
+    add_photo_post(library, "3000001")
+    pictures_worker(library, [], error=photos.BadPicture("A picture is too large.")).step()
+    assert (item(library)["status"], item(library)["error"]) == ("unsupported", "A picture is too large.")
+
+
+def test_a_picture_download_that_fails_leaves_the_post_to_be_read_again(library, archive, clock):
+    add_photo_post(library, "3000001")
+    pictures_worker(library, [], error=GiveUp(photos.EXPIRED)).step()
+    assert item(library)["status"] == "failed"
+    assert [row["site_id"] for row in library.posts_to_read(site="instagram")] == [CODE]
+
+
+def test_a_saved_instagram_post_is_shown_in_the_instagram_group(library, archive):
+    add_photo_post(library, "3000001")
+    pictures_worker(library, []).step()
+    add_reel(library, "AAAAAAAA1")
+    make_worker(library, FakeDownload()).step()
+    assert [(g["site"], g["name"], g["videos"], g["pictures"]) for g in library.groups()] == [("instagram", "Instagram", 1, 1)]
+
+
+def test_a_job_for_instagram_names_the_site(library):
+    add_reel(library, f"{CODE}.2", part=2)
+    job = snatch.job_for(item(library, f"{CODE}.2"))
+    assert (job.folder, job.name, job.host, job.tag, job.part) == ("Instagram", "Instagram", "instagram.com", f"ig-{CODE}.2", 2)
+
+
+# yt-dlp
+def fetch(folder, **more):
+    return downloader.download("u", folder, instagram.EXTRACTORS, lambda percent: None, **more)
+
+
+@pytest.mark.parametrize("part, asked", [(0, "1"), (1, "1"), (4, "4")])
+def test_download_asks_yt_dlp_for_the_wanted_place(tmp_path, ydl, part, asked):
+    ydl.behaviour = produces(tmp_path)
+    fetch(tmp_path, part=part, site="Instagram")
+    assert ydl.options["playlist_items"] == asked
+
+
+@pytest.mark.parametrize("info, link", [
+    ({"extractor_key": "Instagram", "channel": "ann.b_1"}, "https://www.instagram.com/ann.b_1/"),
+    ({"extractor_key": "Instagram", "channel": "a/../b"}, ""),
+    ({"extractor_key": "Instagram"}, ""),
+    ({"extractor_key": "Youtube", "channel": "ann"}, ""),
+])
+def test_creator_link_of_an_instagram_video(info, link):
+    assert downloader.creator_link(info) == link
+
+
+@pytest.mark.parametrize("message", [
+    "ERROR: [Instagram] Cx: There is no video in this post", "ERROR: [Instagram] Cx: No video formats found!; please report",
+])
+def test_instagram_without_a_video_is_told_apart(message):
+    assert type(downloader.explain(message, "Instagram")) is NoVideo
+
+
+def test_facebook_without_a_video_is_as_before():
+    assert type(downloader.explain("ERROR: There is no video in this post", "Facebook")) is not NoVideo
+
+
+@pytest.mark.parametrize("message, kind", [
+    ("ERROR: [Instagram] Cx: Instagram sent an empty media response. Check if this post is accessible in your browser "
+     "without being logged-in.", NeedsLogin),
+    ("ERROR: [Instagram] Cx: The webpage request was redirected to the login page. You have exceeded the rate-limit for "
+     "accessing posts anonymously", RateLimited),
+    ("ERROR: [Instagram] Cx: This content is only available for registered users who follow this account", NeedsLogin),
+    ("ERROR: Unable to download webpage: HTTP Error 429: Too Many Requests", RateLimited),
+])
+def test_what_instagram_says_through_yt_dlp_is_understood(message, kind):
+    assert type(downloader.explain(message, "Instagram")) is kind
+
+
+def test_fetching_a_picture_from_elsewhere_names_instagram(tmp_path):
+    with pytest.raises(GiveUp, match="not a picture on Instagram"):
+        photos.fetch("https://evil.example/a.jpg", tmp_path / "a", lambda: None, name="Instagram")

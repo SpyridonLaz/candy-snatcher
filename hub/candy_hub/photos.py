@@ -1,4 +1,4 @@
-"""The pictures of a saved post: fetched from Facebook's picture servers and kept as JPG."""
+"""The pictures of a saved post: fetched from the picture servers of Facebook and Instagram and kept as JPG."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
-from . import config, facebook
+from . import config, facebook, snatch
 from .downloader import ConnectionProblem, DownloadProblem, GiveUp, RateLimited
 from .files import clean_text
 
@@ -22,6 +22,7 @@ MAX_BYTES = 60 * 1024 * 1024
 MAX_ADDRESS = 4000
 AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 INCOMPLETE = "Some pictures of this post may be missing."
+SERVERS = (".fbcdn.net", ".cdninstagram.com")  # both sites use the first
 EXPIRED = "The pictures' addresses no longer work. Press Save pictures to read the post again."
 
 
@@ -30,12 +31,12 @@ class BadPicture(GiveUp):
 
 
 def usable(address: object) -> bool:
-    """Only Facebook's own picture servers: a page must not be able to send the hub anywhere else."""
+    """Only the sites' own picture servers: a page must not be able to send the hub anywhere else."""
     if not isinstance(address, str) or len(address) > MAX_ADDRESS or not address.isascii() or not address.isprintable():
         return False
     try:
         parts = urlsplit(address)
-        return parts.scheme == "https" and (parts.hostname or "").endswith(".fbcdn.net") and parts.port in (None, 443) and "@" not in parts.netloc
+        return parts.scheme == "https" and (parts.hostname or "").endswith(SERVERS) and parts.port in (None, 443) and "@" not in parts.netloc
     except ValueError:
         return False
 
@@ -56,14 +57,16 @@ def request_for(pictures: list[dict], creator: str, creator_url: str, whole: boo
 
 def wanted(item: dict) -> dict | None:
     """The request of a post with pictures, or None for a video."""
-    if item["site"] != facebook.SITE or not item["request"]:
+    if item["site"] not in snatch.SAVED or not item["request"]:
         return None
     request = json.loads(item["request"])
     return request if request.get("pictures") else None
 
 
 def tag(item: dict, photo: str) -> str:
-    """For the file name: the post and Facebook's id of the photo, so it is found again when the post changed."""
+    """For the file name: the post and the site's id of the photo, so it is found again when the post changed."""
+    if item.get("site", facebook.SITE) != facebook.SITE:
+        return f"{snatch.SAVED[item['site']].file_tag(item['site_id'])}-{photo}"
     return f"fb-{item['site_id'].removeprefix('link-')[:8]}-{photo}"
 
 
@@ -77,10 +80,10 @@ def _open(address: str):
     return urllib.request.build_opener(_NoRedirect).open(request, timeout=20)
 
 
-def fetch(address: str, target: Path, keep_going: Callable[[], None]) -> None:
+def fetch(address: str, target: Path, keep_going: Callable[[], None], name: str = "Facebook") -> None:
     """Saves one picture as it comes."""
     if not usable(address):
-        raise GiveUp("That is not a picture on Facebook.")
+        raise GiveUp(f"That is not a picture on {name}.")
     try:
         with _open(address) as answer, target.open("wb") as out:
             size, whole = 0, answer.headers.get("Content-Length")
@@ -92,14 +95,14 @@ def fetch(address: str, target: Path, keep_going: Callable[[], None]) -> None:
                 out.write(piece)
     except urllib.error.HTTPError as error:
         if error.code == 429:
-            raise RateLimited("Facebook asked us to slow down.") from error
+            raise RateLimited(f"{name} asked us to slow down.") from error
         if error.code >= 500:
-            raise DownloadProblem("Connection problem at Facebook.") from error
+            raise DownloadProblem(f"Connection problem at {name}.") from error
         raise GiveUp(EXPIRED) from error
     except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as error:
         raise ConnectionProblem("Connection problem.") from error
     if not size:
-        raise DownloadProblem("Facebook sent an empty picture.")
+        raise DownloadProblem(f"{name} sent an empty picture.")
     if whole and whole.isdigit() and size != int(whole):  # the line was cut; Python says nothing about it
         raise ConnectionProblem("Connection problem.")
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from collections.abc import Callable
 
@@ -14,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
-from . import __version__, facebook, files, photos, service, snatch
+from . import __version__, facebook, files, instagram, photos, service, snatch
 from .access import Access
 from .agent.door import Door
 from .agent.tools import Agents
@@ -115,85 +114,100 @@ def create_app(
     async def add_items(request: Request) -> Response:
         data = await read_json(request)
         found = data.get("items")
-        if data.get("site") != facebook.SITE:
-            raise Refused(400, "Only Facebook is supported for now.")
+        site = site_of(data)
         if not isinstance(found, list) or len(found) > MAX_ITEMS:
             raise Refused(400, f"Expected a list of at most {MAX_ITEMS} items.")
         library.set("last_client", str(access.client_of(request.headers["authorization"].partition(" ")[2]) or 0))
-        return JSONResponse(await run_in_threadpool(save_items, found, data.get("read")))
+        return JSONResponse(await run_in_threadpool(save_items, site, found, data.get("read")))
 
-    def save_items(found: list, read: object) -> dict:
+    def site_of(data: dict):
+        """The module of the site a message is about."""
+        site = data.get("site")
+        if not isinstance(site, str) or site not in snatch.SAVED:
+            raise Refused(400, "Only Facebook and Instagram are supported for now.")
+        return snatch.SAVED[site]
+
+    def save_items(site, found: list, read: object) -> dict:
         result = {"added": 0, "known": 0, "unsupported": 0, "ignored": 0}
         collections: dict[str, tuple[str, list[str]]] = {}
         fresh: list[str] = []
         for entry in found:
             entry = entry if isinstance(entry, dict) else {}
             title = text(entry.get("title"), 300)
-            if facebook.is_video_id(entry.get("id")):
-                site_id = entry["id"]
-                new = library.add_item(facebook.SITE, site_id, facebook.video_url(site_id), title, True)
-                result["added" if new else "known"] += 1
-            elif site_id := facebook.link_id(entry.get("url")):
-                new = library.add_item(facebook.SITE, site_id, entry["url"], title, False)
-                result["unsupported" if new else "known"] += 1
-            else:
+            item = site.read_entry(entry)
+            if item is None:
                 result["ignored"] += 1
                 continue
+            site_id, address, video = item
+            if site is instagram:
+                service.adopt_instagram(library, site_id)
+            new = library.add_item(site.SITE, site_id, address, title, video)
+            if site is instagram and not new and not video:
+                library.as_post(site_id)
+            result["known" if not new else "added" if video else "unsupported"] += 1
             if new:
                 fresh.append(site_id)
             collection = entry.get("collection")
-            if isinstance(collection, dict) and facebook.is_collection_id(collection.get("id")):
+            if isinstance(collection, dict) and site.is_collection_id(collection.get("id")):
                 if name := text(collection.get("name"), 200):
                     collections.setdefault(collection["id"], (name, []))[1].append(site_id)
         for collection_id, (name, site_ids) in collections.items():
-            library.file_under(facebook.SITE, collection_id, name, site_ids)
-        remember_order(fresh, read)
+            library.file_under(site.SITE, collection_id, name, site_ids)
+        remember_order(site, fresh, read)
         if result["added"]:
             worker.wake()
         return result
 
     full_list: dict[str, object] = {"at": None, "ids": set()}  # of the import that runs now
 
-    def remember_order(fresh: list[str], read: object) -> None:
+    def remember_order(site, fresh: list[str], read: object) -> None:
         """read: {at, list} with the keys (id or address) of the list so far, newest save first. at: when the reading began, in ms.
         For a collection also {collection: true, whole}. whole: the full list was read to its end before."""
         now = time.time()
         read = read if isinstance(read, dict) else {}
         at, keys = read.get("at"), read.get("list")
         if type(at) not in (int, float) or not 0 < at < 1e14 or not isinstance(keys, list) or len(keys) > MAX_LIST:
-            library.order_saves(facebook.SITE, fresh, now)  # an extension from before this existed
+            library.order_saves(site.SITE, fresh, now)  # an extension from before this existed
             return
-        listed = [site_id for key in keys if (site_id := key if facebook.is_video_id(key) else facebook.link_id(key))]
+        listed = [site_id for key in keys if (site_id := site.read_key(key))]
         if read.get("collection") is True:
             whole = read.get("whole") is True and full_list["at"] == at
-            library.slot_in(facebook.SITE, listed, full_list["ids"] if whole else None)
+            library.slot_in(site.SITE, listed, full_list["ids"] if whole else None)
         else:
             full_list.update(at=at, ids=set(listed))
-            library.order_saves(facebook.SITE, listed, min(at / 1000, now))
+            library.order_saves(site.SITE, listed, min(at / 1000, now))
 
     @extension_only
     async def posts(request: Request) -> Response:
         """Saved posts whose pictures the browser should look up."""
-        found = await run_in_threadpool(library.posts_to_read)
+        site = site_of({"site": request.query_params.get("site", facebook.SITE)})
+        found = await run_in_threadpool(library.posts_to_read, site=site.SITE)
         return JSONResponse({"posts": [{"key": row["site_id"], "url": row["source_url"]} for row in found]})
 
     @extension_only
     async def post_pictures(request: Request) -> Response:
         """What the browser found in one of them."""
         data = await read_json(request)
+        site = site_of({"site": facebook.SITE, **data})
         key, found = data.get("key"), data.get("pictures")
         if not isinstance(key, str) or not isinstance(found, list):
             raise Refused(400, "Expected a post and its pictures.")
         if data.get("read") is not True:
-            library.no_pictures(key, "This post could not be read. It may be deleted, or not shared with you.")
+            library.no_pictures(key, "This post could not be read. It may be deleted, or not shared with you.", site.SITE)
             return JSONResponse({"state": "unreadable"})
         pictures = photos.sort_out(found)
-        if not pictures:
-            library.no_pictures(key, "No pictures were found in this post.")
+        videos = data.get("videos") if site is instagram else None
+        videos = [one for one in videos if type(one) is int and 0 < one <= photos.MOST] if isinstance(videos, list) else []
+        if not pictures and not videos:
+            library.no_pictures(key, "No pictures were found in this post.", site.SITE)
             return JSONResponse({"state": "none"})
         creator_url = data.get("creator_url")
-        creator_url = creator_url if isinstance(creator_url, str) and re.fullmatch(r"https://www\.facebook\.com/[\w.%/-]{1,200}", creator_url) else ""
-        new = library.want_pictures(key, photos.request_for(pictures, text(data.get("creator"), 200), creator_url, data.get("whole") is not False))
+        creator_url = creator_url if isinstance(creator_url, str) and site.CREATOR_PAGE.fullmatch(creator_url) else ""
+        wanted = photos.request_for(pictures, text(data.get("creator"), 200), creator_url, data.get("whole") is not False) if pictures else ""
+        if site is instagram:
+            new = await run_in_threadpool(service.take_post, library, key, wanted, videos, text(data.get("title"), 300))
+        else:
+            new = library.want_pictures(key, wanted)
         worker.wake()
         return JSONResponse({"state": "added" if new else "known"})
 
@@ -229,7 +243,8 @@ def create_app(
         kind = data.get("kind")
         if kind not in ("check", "import", "problem"):
             raise Refused(400, "Unknown report.")
-        library.set("report", json.dumps({"kind": kind, "text": text(data.get("text"), 300), "at": time.time()}))
+        site = site_of({"site": facebook.SITE, **data})
+        library.set("report" if site is facebook else f"report_{site.SITE}", json.dumps({"kind": kind, "text": text(data.get("text"), 300), "at": time.time()}))
         return JSONResponse({"ok": True})
 
     @extension_only

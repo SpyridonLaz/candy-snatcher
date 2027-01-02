@@ -44,6 +44,10 @@ class GiveUp(DownloadProblem):
     """Trying again will not help."""
 
 
+class NoVideo(GiveUp):
+    """An Instagram post without a video: its pictures can still be saved."""
+
+
 class RateLimited(DownloadProblem):
     """The site refuses us for now; the whole queue should wait."""
 
@@ -83,6 +87,8 @@ _REASONS: list[tuple[str, type[DownloadProblem], str]] = [
 
 
 def explain(message: str, site: str = "Facebook") -> DownloadProblem:
+    if site == "Instagram" and re.search(r"no video (in this post|formats found)", message, re.IGNORECASE):
+        return NoVideo("There is no video in this post.")
     for pattern, kind, reason in _REASONS:
         if re.search(pattern, message, re.IGNORECASE):
             return kind(reason.replace("{site}", site))
@@ -206,9 +212,9 @@ def measure(path: Path) -> float | None:
 
 def download(
     url: str, folder: Path, extractors: list[str] | None, on_progress: Callable[[float | None], None], *,
-    headers: dict[str, str] | None = None, cookies: list[dict] | None = None, site: str = "Facebook",
+    headers: dict[str, str] | None = None, cookies: list[dict] | None = None, site: str = "Facebook", part: int = 0,
 ) -> Result:
-    """Download url into folder. on_progress gets a percentage or None and may raise Stopped."""
+    """Download url into folder. part: which item of a post that holds more. on_progress gets a percentage or None and may raise Stopped."""
     import yt_dlp
     from yt_dlp.downloader import external
 
@@ -227,7 +233,7 @@ def download(
         "http_headers": headers or {},
         "js_runtimes": config.js_runtimes(),  # some sites, such as YouTube, need one to be installed
         "noplaylist": True,
-        "playlist_items": "1",  # a page is one video, never a whole channel
+        "playlist_items": str(part or 1),  # a page is one video, never a whole channel
         "ffmpeg_location": config.find_ffmpeg(),
         "socket_timeout": 20,
         "retries": 3,
@@ -279,6 +285,9 @@ def creator_link(info: dict) -> str:
     owner = str(info.get("uploader_id") or "")
     if str(info.get("extractor_key") or "").startswith("Facebook") and re.fullmatch(r"[0-9]{5,25}|pfbid[0-9A-Za-z]{10,200}", owner):
         return f"https://www.facebook.com/{owner}"
+    name = str(info.get("channel") or "")
+    if info.get("extractor_key") == "Instagram" and re.fullmatch(r"[\w.]{1,30}", name, re.ASCII):
+        return f"https://www.instagram.com/{name}/"
     return ""
 
 

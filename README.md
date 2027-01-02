@@ -5,6 +5,7 @@ Snatch the videos you like and keep them on your own PC. A Windows app with a br
 - **Finds the real video on a page.** It weighs size, length, sound and source to tell the video you want from the ads around it, and reads a stream's playlist to check that it is the right one.
 - **Saves it with one click**, whether it is a file or a stream.
 - **Reads your whole Facebook Saved list**, and checks for new saves every 6 hours. It also saves the pictures of saved posts as JPG when you ask for it.
+- **Reads your Instagram Saved list** when you press a button, never by itself: reels, photos, and posts with several items.
 - **A library you want to look at:** videos and pictures per site, in the order you saved them, with search and silent previews, and a player with its controls over the video.
 - **Local only.** No account, no cloud, no tracking, unless you connect an AI agent yourself (see Privacy). Videos are normal files in a folder you choose.
 
@@ -26,7 +27,7 @@ Under **Settings → AI agents** you can connect an agent on the same PC, such a
 ## What it does not do
 - Copy-protected (DRM) videos and live streams are left alone.
 - It does not get around paywalls. Videos that need a login work only with your own, on sites where you turn that on.
-- Photos are saved only from Facebook posts in your Saved list.
+- Photos are saved only from Facebook and Instagram posts in your Saved list.
 
 Save only what you are allowed to: the makers' rights and each site's terms still apply.
 

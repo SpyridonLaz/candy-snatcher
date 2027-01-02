@@ -21,8 +21,15 @@ async function look(tabId, func, args = []) {
   return result;
 }
 
+/** Everything in an Instagram post comes with its page. */
+async function readInstagramPost(tabId, url) {
+  await visit(tabId, url);
+  return (await run(tabId, () => CandyParse.readPost(), "instagram")) || { status: "unreadable" };
+}
+
 /** One post as {status, pictures, author}. cut: there may be more pictures than these. */
 async function readPost(tabId, url) {
+  if (new URL(url).hostname === "www.instagram.com") return readInstagramPost(tabId, url);
   let post;
   const { pathname, searchParams } = new URL(url);
   const lone = /^\/photo(\.php)?\/?$/.test(pathname) ? searchParams.get("fbid") : pathname.match(/\/photos\/(?:[\w.-]+\/)?(\d+)\/?$/)?.[1];
@@ -66,17 +73,18 @@ async function tryPost(tabId, url) {
 
 /** A run that ended with the browser, with this worker or while the hub was away could not say so itself. */
 async function forgetBrokenRun() {
-  const { gatheringSince } = await remembered("gatheringSince");
+  const { gatheringSince, gatheringSite } = await remembered(["gatheringSince", "gatheringSite"]);
   if (!gatheringSince || gathering) return;
   await chrome.storage.local.remove("gatheringSince");
   const { picturesTab } = await chrome.storage.session.get("picturesTab");
   if (picturesTab) await chrome.tabs.remove(picturesTab).catch(() => {});
   await chrome.storage.session.remove("picturesTab");
-  await note("problem", "Saving pictures was interrupted. Press Save pictures again to continue.");
+  await note("problem", "Saving pictures was interrupted. Press Save pictures again to continue.", gatheringSite);
 }
 
-async function gatherPictures() {
+async function gatherPictures(site = "facebook") {
   if (busy) return;
+  const job = site === "facebook" ? "Saving pictures" : "Saving posts";
   gathering = true;
   busy = true; // no check or import at the same time; set before any await
   stopGathering = false;
@@ -88,10 +96,10 @@ async function gatherPictures() {
   try {
     if (await activeImport()) return undefined;
     const token = await paired();
-    const { posts } = await hub("/ext/posts", null, token);
-    if (!posts.length) return await note("check", "No saved posts are waiting for their pictures.");
-    await note("import", `Saving pictures: 0 of ${posts.length} posts.`);
-    await chrome.storage.local.set({ gatheringSince: Date.now() });
+    const { posts } = await hub(site === "facebook" ? "/ext/posts" : `/ext/posts?site=${site}`, null, token);
+    if (!posts.length) return await note("check", "No saved posts are waiting for their pictures.", site);
+    await note("import", `${job}: 0 of ${posts.length} posts.`, site);
+    await chrome.storage.local.set({ gatheringSince: Date.now(), gatheringSite: site });
     tabId = (await chrome.tabs.create({ url: "about:blank", active: false })).id;
     await chrome.storage.session.set({ picturesTab: tabId });
     for (const post of posts) {
@@ -99,26 +107,27 @@ async function gatherPictures() {
       if (done) await sleep(BETWEEN_POSTS[0] + Math.random() * (BETWEEN_POSTS[1] - BETWEEN_POSTS[0]));
       if (stopGathering) break;
       let found = await tryPost(tabId, post.url);
-      if ((found.status === "unreadable" || found.stuck) && !(await chrome.tabs.get(tabId)).active) {
+      if (site === "facebook" && (found.status === "unreadable" || found.stuck) && !(await chrome.tabs.get(tabId)).active) {
         await chrome.tabs.update(tabId, { active: true }); // Facebook may load less in a hidden tab
         const again = await tryPost(tabId, post.url);
         if (again.status !== "unreadable" || !found.pictures) found = again; // else what the first look gave
       }
-      if (found.status === "login") return await facebookNeedsUser();
+      if (found.status === "login") return await needsUser(site);
       if (found.status === "stopped") break;
       done += 1;
       failed = found.status === "ok" ? 0 : failed + 1;
       await hub("/ext/pictures", {
         key: post.key, read: found.status === "ok", pictures: found.pictures || [], creator: found.author?.name || "", creator_url: found.author?.url || "", whole: !found.cut,
+        ...(site === "facebook" ? {} : { site, title: found.title || "", videos: found.videos || [] }),
       }, token);
-      if (failed >= 5) return await note("problem", `Saving pictures stopped: five posts in a row could not be read. ${saved} of ${posts.length} posts have pictures.`);
-      if (found.pictures?.length) saved += 1;
+      if (failed >= 5) return await note("problem", `${job} stopped: five posts in a row could not be read. ${saved} of ${posts.length} posts have pictures.`, site);
+      if (found.pictures?.length || found.videos?.length) saved += 1;
       if (found.cut) partly += 1;
-      await note("import", `Saving pictures: ${done} of ${posts.length} posts.`);
+      await note("import", `${job}: ${done} of ${posts.length} posts.`, site);
     }
-    return await note("check", `${stopGathering ? "Stopped. " : ""}Looked at ${done} of ${posts.length} saved posts, ${saved} with pictures.${partly ? ` ${partly} may not have all of them.` : ""}`);
+    return await note("check", `${stopGathering ? "Stopped. " : ""}Looked at ${done} of ${posts.length} saved posts, ${saved} with ${site === "facebook" ? "pictures" : "pictures or videos"}.${partly ? ` ${partly} may not have all of them.` : ""}`, site);
   } catch (error) {
-    return await note("problem", plainly(error, "Saving pictures stopped"));
+    return await note("problem", plainly(error, `${job} stopped`, site), site);
   } finally {
     if (tabId !== null) {
       await chrome.tabs.remove(tabId).catch(() => {});

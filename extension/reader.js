@@ -1,4 +1,4 @@
-// Runs inside Facebook's Saved page. Reads and scrolls. The only things it presses are your collections
+// Runs inside the Saved page of Facebook or Instagram (insta.js says what is different there). Reads and scrolls. The only things it presses are your collections
 // in the menu and the button that shows more of them.
 "use strict";
 
@@ -14,12 +14,15 @@
   const LIST = 3000; // how much of the list goes along with every step, to stay below the hub's limits
   const LEFT = "The tab left the Saved page. Run the import again.";
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const list = () => document.querySelector('[role="main"]');
-  const needsUser = () =>
+  const site = globalThis.CandyParse?.page || { name: "Facebook", list: '[role="main"]', saved: /^\/saved(\/|$)/ };
+  const list = () => document.querySelector(site.list);
+  const needsUser = () => site.needsUser ? site.needsUser() :
     /^\/(login|checkpoint|two_step_verification|two_factor|auth_platform|recover|consent|privacy\/consent)/.test(location.pathname) ||
     Boolean(document.querySelector('input[type="password"]'));
   // Facebook changes pages without reloading, so other pages could be read by mistake.
-  const onSavedPage = () => /^\/saved(\/|$)/.test(location.pathname);
+  const onSavedPage = () => site.saved.test(location.pathname);
+  // Instagram drops rows that are far away, so its list is read in steps of less than a screen.
+  const atEnd = () => !site.small || window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 5;
   const keyOf = (item) => item.id || item.url;
   // Facebook keeps this placeholder at the end of a list for as long as there is more to load.
   const loading = () => Boolean(list()?.querySelector('[data-visualcompletion="loading-state"]'));
@@ -88,7 +91,7 @@
     /** Facebook loads nothing in a hidden tab, so wait until it is shown. */
     async shown(text) {
       if (!document.hidden) return;
-      await this.tell("Import paused. Open the Facebook tab to continue.");
+      await this.tell(`Import paused. Open the ${site.name} tab to continue.`);
       while (document.hidden && !stopped) await sleep(1000);
       await this.tell(text);
     }
@@ -136,12 +139,13 @@
           quiet = 0;
           waiting += 1;
           if (waiting >= STALLED_ROUNDS) return "stalled";
-        } else if (!missing) {
+        } else if (!missing && atEnd()) {
           quiet += 1;
         }
         this.marked ||= loading();
         this.bar.say(`${text} ${this.found.size} items so far. Keep this tab in view.`);
-        window.scrollTo(0, document.documentElement.scrollHeight);
+        if (site.small) window.scrollBy(0, window.innerHeight * 0.9);
+        else window.scrollTo(0, document.documentElement.scrollHeight);
         await sleep(STEP);
       }
       if (collection && !sent.size) {

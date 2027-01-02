@@ -47,9 +47,22 @@ Item {
             title: page.now.report.text ? `Facebook Saved, ${Theme.when(page.now.report.at)}` : "Facebook Saved"
             note: !page.now.clients.length ? "Install the browser extension first, under Settings." : [page.now.report.text || "Not checked yet.", here ? "" : "Open your browser to check again."].filter(Boolean).join("\n")
             bad: page.now.report.kind === "problem"
-            Press { visible: page.now.clients.length > 0 && !facebook.running; enabled: facebook.here; text: "Check now"; onClicked: hub.tellBrowser("check") }
-            Press { visible: page.now.clients.length > 0 && !facebook.running; enabled: facebook.here; text: "Import everything"; onClicked: hub.tellBrowser("import") }
+            Press { visible: page.now.clients.length > 0 && !facebook.running; enabled: facebook.here && !instagram.running; text: "Check now"; onClicked: hub.tellBrowser("check") }
+            Press { visible: page.now.clients.length > 0 && !facebook.running; enabled: facebook.here && !instagram.running; text: "Import everything"; onClicked: hub.tellBrowser("import") }
             Press { visible: facebook.running; text: "Stop"; onClicked: hub.tellBrowser("stop") }
+        }
+        Section {
+            id: instagram
+            readonly property var report: page.now.instagram_report
+            readonly property bool running: facebook.here && /^(Import (starting|running|paused)|Reading|Saving posts: )/.test(report.text || "")
+            visible: page.now.clients.length > 0
+            title: report.text ? `Instagram Saved, ${Theme.when(report.at)}` : "Instagram Saved"
+            note: report.text || "Not checked yet. It is only read when you press a button."
+            bad: report.kind === "problem"
+            Press { visible: !instagram.running; enabled: facebook.here && !facebook.running; text: "Check now"; onClicked: hub.tellBrowser("check", "instagram") }
+            Press { visible: !instagram.running; enabled: facebook.here && !facebook.running; text: "Import everything"; onClicked: hub.tellBrowser("import", "instagram") }
+            Press { visible: !instagram.running && page.now.instagram_posts > 0; enabled: facebook.here && !facebook.running; text: `Save posts (${page.now.instagram_posts})`; onClicked: hub.tellBrowser("pictures", "instagram") }
+            Press { visible: instagram.running; text: "Stop"; onClicked: hub.tellBrowser("stop") }
         }
 
         RowLayout {
@@ -91,13 +104,13 @@ Item {
             Item { Layout.fillWidth: true }
             Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Try all again"; onClicked: hub.retryAll() }
             Press { visible: page.list === "failed" && page.now.counts.failed > 0; text: "Remove all"; onClicked: hub.skipFailed() }
-            Press { visible: (page.list === "unsupported" && page.now.counts.unsupported > 0 || page.list === "failed" && page.now.stale_posts > 0) && !facebook.running; enabled: facebook.here; main: true; text: "Save pictures"; onClicked: hub.tellBrowser("pictures") }
+            Press { visible: (page.list === "unsupported" && page.now.counts.unsupported > 0 || page.list === "failed" && page.now.stale_posts > 0) && !facebook.running; enabled: facebook.here && !instagram.running; main: true; text: "Save pictures"; onClicked: hub.tellBrowser("pictures") }
         }
         Rectangle { Layout.fillWidth: true; Layout.alignment: Qt.AlignTop; Layout.topMargin: -Theme.m - 1; implicitHeight: 1; color: Theme.line }
         Label {
             visible: page.list === "unsupported" && page.now.counts.unsupported > 0
             Layout.fillWidth: true
-            text: facebook.here ? "Posts and links you saved. Save pictures opens the Facebook posts one by one in your browser and saves their pictures as JPG. It takes its time, so Facebook is not bothered."
+            text: facebook.here ? "Posts and links you saved. Save pictures opens the Facebook posts one by one in your browser and saves their pictures as JPG. It takes its time, so Facebook is not bothered. Posts from Instagram have their own button above."
                 : "Posts and links you saved. Open your browser with the extension to save the pictures of Facebook posts."
             soft: true
         }

@@ -97,7 +97,7 @@ SAVED = "COALESCE(saved_order, added_at)"
 
 # The site an item is grouped under: videos from other pages carry theirs in the request.
 SITE_OF = "CASE WHEN items.site='web' AND json_valid(request) THEN COALESCE(json_extract(request, '$.site'), 'web') ELSE items.site END"
-SITE_NAMES = {"facebook": "Facebook", "web": "Other sites"}
+SITE_NAMES = {"facebook": "Facebook", "instagram": "Instagram", "web": "Other sites"}
 SHOWN = "COALESCE(NULLIF(collections.label, ''), collections.name)"
 AGENT_LOG_KEPT = 1000  # actions
 
@@ -272,16 +272,29 @@ class Library:
         return self._rows("SELECT at, agent, what, outcome FROM agent_log ORDER BY id DESC LIMIT ?", (most,))
 
     # items
-    def add_item(self, site: str, site_id: str, source_url: str, title: str, supported: bool) -> bool:
+    def add_item(self, site: str, site_id: str, source_url: str, title: str, supported: bool, request: str = "") -> bool:
         """Add an item once. Returns False when the library already has it."""
         return (
             self._write(
-                "INSERT INTO items (site, site_id, status, source_url, title, added_at) "
-                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (site, site_id) DO NOTHING",
-                (site, site_id, "queued" if supported else "unsupported", source_url, title, time.time()),
+                "INSERT INTO items (site, site_id, status, source_url, title, added_at, request) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (site, site_id) DO NOTHING",
+                (site, site_id, "queued" if supported else "unsupported", source_url, title, time.time(), request),
             ).rowcount
             > 0
         )
+
+    def adopt(self, site: str, site_id: str, source_url: str, same: Callable[[str], bool]) -> None:
+        """A video that was sent from this page before belongs to the site's own list, so it is not saved twice."""
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM items WHERE site=? AND site_id=?", (site, site_id)).fetchone():
+                return
+            for row in self._db.execute(
+                "SELECT id, source_url FROM items WHERE site='web' AND CASE WHEN json_valid(request) THEN json_extract(request, '$.how') END='page' "
+                "AND instr(source_url, ?) > 0 ORDER BY status<>'done', id", (site_id,)
+            ).fetchall():
+                if same(row["source_url"]):
+                    self._db.execute("UPDATE items SET site=?, site_id=?, source_url=?, request='' WHERE id=?", (site, site_id, source_url, row["id"]))
+                    return
 
     def snatch(self, site: str, site_id: str, source_url: str, title: str, request: str, same: Callable[[str, str], bool] | None = None) -> str:
         """Add a video from a page: "added"; "again" when an earlier try did not work; "known" when we have it.
@@ -447,12 +460,18 @@ class Library:
         self._write("UPDATE items SET status='queued' WHERE status='downloading'")
         self._write("UPDATE items SET skipped=0 WHERE skipped AND status='done'")  # saved by an older version, which knows no skipping
 
-    def take_next(self) -> dict | None:
-        """Claim the oldest item that is due and mark it as downloading."""
+    def only_waits_for(self, sites: list[str]) -> bool:
+        """Whether everything in the queue is from these sites."""
+        rows = self._rows("SELECT DISTINCT site FROM items WHERE status='queued' AND NOT skipped")
+        return bool(rows) and all(row["site"] in sites for row in rows)
+
+    def take_next(self, without: list[str] | None = None) -> dict | None:
+        """Claim the oldest item that is due and mark it as downloading. without: sites that have to rest."""
         with self._lock, self._db:
             row = self._db.execute(
-                "SELECT * FROM items WHERE status='queued' AND NOT skipped AND next_try_at<=? ORDER BY next_try_at>0, id LIMIT 1",
-                (time.time(),),
+                "SELECT * FROM items WHERE status='queued' AND NOT skipped AND next_try_at<=? AND site NOT IN (SELECT value FROM json_each(?)) "
+                "ORDER BY next_try_at>0, id LIMIT 1",
+                (time.time(), json.dumps(without or [])),
             ).fetchone()
             if row is None:
                 return None
@@ -470,9 +489,9 @@ class Library:
         )
 
     # posts with pictures
-    def posts_to_read(self, most: int = 500) -> list[dict]:
+    def posts_to_read(self, most: int = 500, site: str = "facebook") -> list[dict]:
         """Saved posts whose pictures are not here: new ones and those that failed, or else the ones without a result."""
-        sql = (
+        sql = f"SELECT id, site_id, source_url FROM items WHERE {self._POST}" if site == "instagram" else (
             "SELECT id, site_id, source_url FROM items WHERE site='facebook' AND site_id LIKE 'link-%' AND NOT skipped "
             "AND status IN ('unsupported', 'failed') AND source_url LIKE 'https://www.facebook.com/%' "
             # posts and photos, not the groups, pages, events and things for sale that were saved
@@ -482,9 +501,35 @@ class Library:
         return (self._rows(f"{sql} AND (status='failed' OR error='') ORDER BY {SAVED} DESC LIMIT ?", (most,))
                 or self._rows(f"{sql} ORDER BY finished_at LIMIT ?", (most,)))  # the one looked at longest ago first
 
+    # Instagram posts share their kind of id with the videos there. Only a post waits outside the queue, or knows its pictures.
+    _POST = ("site='instagram' AND NOT skipped AND (status='unsupported' OR status='failed' "
+             "AND CASE WHEN json_valid(request) THEN json_extract(request, '$.pictures') END IS NOT NULL)")
+
+    def waiting_posts(self) -> int:
+        """Instagram posts that the browser still has to read."""
+        return self._rows(f"SELECT COUNT(*) AS n FROM items WHERE {self._POST}")[0]["n"]
+
     def stale_posts(self) -> int:
         """Posts whose pictures did not arrive, so the browser has to read them again."""
         return self._rows("SELECT COUNT(*) AS n FROM items WHERE site='facebook' AND site_id LIKE 'link-%' AND status='failed' AND NOT skipped")[0]["n"]
+
+    def want_post(self, site_id: str, request: str, title: str = "") -> bool:
+        """The browser read an Instagram post, so it waits for its download: its pictures, or its only video."""
+        return self._write(
+            "UPDATE items SET status='queued', request=?, title=COALESCE(NULLIF(?, ''), title), error='', attempts=0, next_try_at=0 "
+            f"WHERE site_id=? AND {self._POST}", (request, title, site_id),
+        ).rowcount > 0
+
+    def as_post(self, site_id: str) -> None:
+        """A link the user sent turns out to be a post with several items, so the browser has to read it first."""
+        self._write(
+            "UPDATE items SET status='unsupported', error='' WHERE site='instagram' AND site_id=? AND request='' AND NOT skipped "
+            "AND status IN ('queued', 'failed')", (site_id,),
+        )
+
+    def no_video(self, site_id: str) -> None:
+        """An Instagram post that was taken for a video joins the posts."""
+        self._write("UPDATE items SET status='unsupported', error='' WHERE site='instagram' AND site_id=?", (site_id,))
 
     def want_pictures(self, site_id: str, request: str) -> bool:
         """The addresses of a post's pictures arrived, so it waits for its download."""
@@ -493,7 +538,10 @@ class Library:
             "WHERE site='facebook' AND site_id=? AND site_id LIKE 'link-%' AND NOT skipped AND status IN ('unsupported', 'failed')", (request, site_id),
         ).rowcount > 0
 
-    def no_pictures(self, site_id: str, reason: str) -> None:
+    def no_pictures(self, site_id: str, reason: str, site: str = "facebook") -> None:
+        if site == "instagram":
+            self._write(f"UPDATE items SET status='unsupported', error=?, finished_at=? WHERE site_id=? AND {self._POST}", (reason, time.time(), site_id))
+            return
         self._write(
             "UPDATE items SET status='unsupported', error=?, finished_at=? WHERE site='facebook' AND site_id=? AND site_id LIKE 'link-%' "
             "AND status IN ('unsupported', 'failed')", (reason, time.time(), site_id)

@@ -21,7 +21,7 @@ Library: arrows and Enter, Ctrl+F search, Ctrl + mouse wheel picture size, Ctrl+
 Player: Space play or pause, ←/→ 5 seconds, ↑/↓ or mouse wheel previous or next video, M mute, +/− volume, R repeat, I about, F full screen, Esc back.
 
 ## Files
-- Videos: `<archive>\Facebook\<creator>\<date> <title> [fb-<id>].mp4`
+- Videos: `<archive>\Facebook\<creator>\<date> <title> [fb-<id>].mp4`, or `<archive>\Instagram\<creator>\… [ig-<code>].mp4`
 - `<archive>\.candy-snatcher\` (unfinished downloads), `.burrowlink\` and `Candy Snatcher library\` belong to the hub and Bit Burrow
 - Settings, library, log, still pictures and programs installed from Settings (`tools\`): `%USERPROFILE%\.candy-snatcher\`
 

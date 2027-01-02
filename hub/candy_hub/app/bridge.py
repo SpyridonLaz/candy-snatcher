@@ -55,6 +55,7 @@ class Bridge(QObject):
             "current": state["current"] or {},
             "waiting": state["waiting"] or {},
             "report": state["report"] or {},
+            "instagram_report": state["instagram_report"] or {},
             "backup_reported": state["backup_reported"] or 0,
             "agents": state["agents"] | {"connected": [one | {"used_at": one["used_at"] or 0} for one in state["agents"]["connected"]]},
         }
@@ -194,9 +195,10 @@ class Bridge(QObject):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(extension_folder.folder())))
 
     @Slot(str)
-    def tellBrowser(self, command: str) -> None:
-        if command in ("check", "import", "stop", "pictures"):
-            self._do(lambda: self._hub.tell_browser(command))
+    @Slot(str, str)
+    def tellBrowser(self, command: str, site: str = "facebook") -> None:
+        if command in ("check", "import", "stop", "pictures") and site in ("facebook", "instagram"):
+            self._do(lambda: self._hub.tell_browser(command, site))
 
     # downloads
     @Slot(bool)

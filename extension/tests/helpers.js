@@ -75,7 +75,7 @@ function loadReader({ html = page(""), pathname = "/saved", search = "", collect
       },
     }),
   });
-  if (parse) vm.runInContext(source("parse.js"), context); // the real parser, for a fake Saved page
+  if (parse) vm.runInContext(source(parse === true ? "parse.js" : parse), context); // a real parser, for a fake Saved page
   vm.runInContext(source("reader.js"), context);
   const message = (body) => {
     let reply;

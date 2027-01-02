@@ -12,9 +12,9 @@ import threading
 import time
 from pathlib import Path
 
-from . import burrow, config, facebook, files, photos, snatch
+from . import burrow, config, facebook, files, instagram, photos, snatch
 from .downloader import (
-    ConnectionProblem, DownloadProblem, GiveUp, NEEDS_LOGIN, NeedsLogin, RateLimited, Stopped, answers, download, online, write_details,
+    ConnectionProblem, DownloadProblem, GiveUp, NEEDS_LOGIN, NeedsLogin, NoVideo, RateLimited, Stopped, answers, download, online, write_details,
 )
 from .library import Library
 
@@ -42,6 +42,8 @@ class Worker:
         self._hold_until = 0.0
         self._hold_reason = ""
         self._failed_in_a_row = 0
+        self._resting: dict[str, tuple[float, str]] = {}  # sites that have to wait while the others go on: until when, and why
+        self._insta_failed = 0  # in a row
         self._refused: dict[int, bool] = {}  # items the site did not give without a login
 
     def use_login(self, site: str, cookies: list) -> int:
@@ -78,6 +80,7 @@ class Worker:
         self.library.set("paused", "1" if paused else "0")
         if not paused and not keep_hold:
             self._hold_until = 0.0
+            self._resting.clear()
         self.wake()
 
     # state for the page
@@ -104,7 +107,13 @@ class Worker:
             return "disk-full", "Less than 10 GB is free on the archive drive."
         if time.time() < self._hold_until:
             return "hold", self._hold_reason
+        if (resting := self._rest()) and self.library.only_waits_for(resting):
+            return "hold", self._resting[resting[0]][1]
         return None
+
+    def _rest(self) -> list[str]:
+        """The sites that have to wait right now."""
+        return [site for site, (until, _) in list(self._resting.items()) if time.time() < until]
 
     # work
     def _run(self) -> None:
@@ -134,7 +143,7 @@ class Worker:
             return False
         # Only this thread downloads, so anything still marked as running is left over from a failed write.
         self.library.release_interrupted()
-        item = self.library.take_next()
+        item = self.library.take_next(self._rest())
         if item is None:
             self._copy_library(archive)  # when the queue is done, so the copy holds the whole import
             return False
@@ -142,16 +151,21 @@ class Worker:
             self._current = {"id": item["id"], "title": item["title"], "percent": None}
         try:
             self._fetch(item, archive)
-            self._failed_in_a_row = 0
+            self._succeeded(item)
         except Stopped:
             self.library.requeue(item["id"], count_attempt=False)
         except RateLimited as problem:
             if item["site"] == facebook.SITE:  # another site's limit does not stop the queue
                 self._hold(config.RATE_LIMIT_DELAY, f"{problem} Trying again later.")
+            elif item["site"] == instagram.SITE:  # a whole list may be waiting, so don't go on asking
+                self._resting[instagram.SITE] = (time.time() + config.RATE_LIMIT_DELAY, f"{problem} Trying again later.")
             # With a delay it goes behind the others, so one bad video can't block the queue.
             self.library.requeue(item["id"], str(problem), config.RATE_LIMIT_DELAY, count_attempt=False)
         except GiveUp as problem:
-            self._failed_in_a_row = 0  # the site answered, about this one video
+            self._succeeded(item)  # the site answered, about this one video
+            if isinstance(problem, NoVideo) and item["site"] == instagram.SITE and not item["request"]:
+                self.library.no_video(item["site_id"])
+                return True
             self.library.fail(item["id"], str(problem))
         except DownloadProblem as problem:
             self._trouble(item, archive, problem)
@@ -166,6 +180,12 @@ class Worker:
             with self._lock:
                 self._current = None
         return True
+
+    def _succeeded(self, item: dict) -> None:
+        if item["site"] == instagram.SITE:
+            self._insta_failed = 0
+        else:
+            self._failed_in_a_row = 0
 
     def _hold(self, seconds: float, reason: str) -> None:
         self._hold_reason = reason
@@ -187,6 +207,14 @@ class Worker:
             self.library.fail(item["id"], reason)
         else:
             self.library.requeue(item["id"], reason, problem.retry_delays[item["attempts"] - 1])
+        if item["site"] == instagram.SITE:
+            self._insta_failed += 1
+            if self._insta_failed >= config.FAILURES_BEFORE_HOLD:
+                if self._answers(instagram.video_url(instagram.PUBLIC_VIDEO), instagram.EXTRACTORS):
+                    self._insta_failed = 0
+                else:
+                    self._resting[instagram.SITE] = (time.time() + config.TROUBLE_DELAY, f"Instagram refused several downloads in a row, so it waits an hour. Last reason: {reason}")
+            return
         if item["site"] != facebook.SITE:
             return
         self._failed_in_a_row += 1
@@ -228,10 +256,12 @@ class Worker:
         folder = files.partial_dir(archive, item["id"])
         # Public first: a login is only used where it is needed.
         more = {}
-        if item["site"] != facebook.SITE:
+        if item["site"] not in snatch.SAVED:
             more = {"headers": job.headers, "site": job.name, "cookies": self.logins.find(job.host)}
         elif self._refused.pop(item["id"], False) and (cookies := self.logins.find(job.host)):
             more = {"cookies": cookies}
+        if item["site"] == instagram.SITE:
+            more |= {"site": job.name, "part": job.part}
         try:
             result = self._download(job.url, folder, job.extractors, self._progress, **more)
         except NeedsLogin:
@@ -248,7 +278,7 @@ class Worker:
             keep_going=self._keep_going,
         )
         digest = files.sha256(finished, self._keep_going)
-        target = files.store(finished, archive, job.folder, result.creator or ("" if item["site"] == facebook.SITE else "Videos"), date, title, job.tag)
+        target = files.store(finished, archive, job.folder, result.creator or ("" if item["site"] in snatch.SAVED else "Videos"), date, title, job.tag)
         self.library.finish(
             item["id"],
             title=title,
@@ -263,6 +293,8 @@ class Worker:
 
     def _fetch_pictures(self, item: dict, post: dict, archive: Path) -> None:
         folder = files.partial_dir(archive, item["id"])
+        site = snatch.SAVED[item["site"]]
+        name = {} if site is facebook else {"name": site.NAME}
         title, date = item["title"] or "Post", time.strftime("%Y-%m-%d")
         pictures = post["pictures"]
         done: list[tuple[str, int, str]] = []
@@ -271,11 +303,11 @@ class Worker:
             self._progress((number - 1) * 100 / len(pictures))
             tag = photos.tag(item, picture["id"])
             # Already here from a try that was cut off.
-            target = files.find_stored(archive, facebook.FOLDER, tag, files.JPG)
+            target = files.find_stored(archive, site.FOLDER, tag, files.JPG)
             if target is None:
                 raw, jpg, finished = folder / f"{number}.raw", folder / f"{number}.jpg", folder / f"finished-{number}.jpg"
                 try:
-                    self._fetch_picture(picture["url"], raw, self._keep_going)
+                    self._fetch_picture(picture["url"], raw, self._keep_going, **name)
                     if photos.is_jpg(raw):
                         jpg = raw
                     else:
@@ -285,11 +317,11 @@ class Worker:
                     bad = problem
                     continue
                 photos.write_details(jpg, finished, title=title, creator=post["creator"], link=item["source_url"], photo=picture["id"])
-                target = files.store(finished, archive, facebook.FOLDER, post["creator"], date, title, tag)
+                target = files.store(finished, archive, site.FOLDER, post["creator"], date, title, tag)
             done.append((str(target), target.stat().st_size, files.sha256(target, self._keep_going)))
         if not done:  # trying again would not help, so it goes back to the list with the reason
             self.library.fail(item["id"], str(bad))
-            self.library.no_pictures(item["site_id"], str(bad))
+            self.library.no_pictures(item["site_id"], str(bad), site.SITE)
             return
         self.library.finish_pictures(
             item["id"], title=title, creator=post["creator"], creator_url=post["creator_url"], files=done,

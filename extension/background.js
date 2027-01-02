@@ -2,7 +2,17 @@
 "use strict";
 
 const HUB = "http://127.0.0.1:8765";
-const SAVED = "https://www.facebook.com/saved";
+const SITES = {
+  facebook: {
+    name: "Facebook", saved: "https://www.facebook.com/saved", files: ["parse.js", "reader.js"], onSaved: /^\/saved(\/|$)/,
+    barred: /^\/(login|checkpoint|two_step_verification|two_factor|auth_platform|recover|consent|privacy\/consent)/,
+  },
+  // Only read when the user asks for it, never by itself.
+  instagram: {
+    name: "Instagram", saved: "https://www.instagram.com/", files: ["insta.js", "reader.js"], onSaved: /^\/[\w.]+\/saved\/all-posts\/?$/,
+    barred: /^\/(accounts|challenge|auth_platform|checkpoint|consent|privacy|terms|suspended|two_factor)(\/|$)/,
+  },
+};
 const ALARM = "check-saved";
 const EVERY_MINUTES = 360;
 
@@ -41,21 +51,29 @@ async function paired() {
 }
 
 /** Remembers the outcome for the popup and tells the hub, which shows it in its window. */
-async function note(kind, text) {
+async function note(kind, text, site = "facebook") {
   await chrome.storage.local.set({ last: { kind, text, at: Date.now() } });
   const { token } = await remembered("token");
-  if (token) await hub("/ext/report", { kind, text }, token).catch(() => {});
+  if (token) await hub("/ext/report", { kind, text, ...(site === "facebook" ? {} : { site }) }, token).catch(() => {});
 }
 
 /** Chrome's own message only names a tab number. */
-function plainly(error, job) {
-  if (/error page/i.test(error.message)) return `${job}: Facebook could not be loaded. Check the internet connection and try again.`;
+function plainly(error, job, site = "facebook") {
+  const { name } = SITES[site];
+  if (/error page/i.test(error.message)) return `${job}: ${name} could not be loaded. Check the internet connection and try again.`;
   const closed = /no tab with id|tab was closed|frame .*(removed|not ready)/i.test(error.message);
-  return closed ? `${job}: the Facebook tab was closed before it was read. Leave it open; it closes by itself.` : error.message;
+  return closed ? `${job}: the ${name} tab was closed before it was read. Leave it open; it closes by itself.` : error.message;
 }
 
 async function facebookNeedsUser() {
   await stopChecks("Facebook showed a sign-in, security or consent page instead of your Saved list. Checks are off until you turn them on again.");
+}
+
+async function needsUser(site) {
+  if (site === "facebook") return facebookNeedsUser();
+  const text = `${SITES[site].name} showed a sign-in, a check of your account or another message, so reading stopped. Open ${SITES[site].name} yourself and look at it before you try again.`;
+  await note("problem", text, site);
+  return chrome.notifications.create("candy-blocked", { type: "basic", iconUrl: "icons/128.png", title: "Candy Snatcher stopped reading", message: text });
 }
 
 async function stopChecks(text) {
@@ -68,8 +86,9 @@ async function stopChecks(text) {
 
 /** The tab of a running import, or null. Forgets one that was closed, reloaded or dropped by Chrome. */
 async function activeImport() {
-  const { importTab } = await chrome.storage.session.get("importTab");
+  const { importTab, importSite = "facebook" } = await chrome.storage.session.get(["importTab", "importSite"]);
   if (!importTab) return null;
+  const site = SITES[importSite];
   const alive = await Promise.race([
     chrome.tabs.sendMessage(importTab, { type: "still-importing" }).catch(() => false),
     sleep(3000).then(() => true), // a slow page is not a gone page
@@ -78,27 +97,41 @@ async function activeImport() {
   if ((await chrome.storage.session.get("importTab")).importTab !== importTab) return null; // it ended meanwhile
   await chrome.storage.session.remove("importTab");
   const { url } = await chrome.tabs.get(importTab).catch(() => ({}));
-  const path = url ? new URL(url).pathname : "/saved";
-  if (/^\/(login|checkpoint|two_step_verification|two_factor|auth_platform|recover|consent|privacy\/consent)/.test(path)) {
-    await facebookNeedsUser();
-  } else if (!/^\/saved(\/|$)/.test(path)) {
-    await note("import", "Import stopped because its tab left the Saved page. Run it again to continue.");
-  } else await note("import", "Import stopped because its tab was closed or reloaded. Run it again to continue.");
+  const path = url ? new URL(url).pathname : null;
+  if (path !== null && site.barred.test(path)) {
+    await needsUser(importSite);
+  } else if (path !== null && !site.onSaved.test(path)) {
+    await note("import", "Import stopped because its tab left the Saved page. Run it again to continue.", importSite);
+  } else await note("import", "Import stopped because its tab was closed or reloaded. Run it again to continue.", importSite);
   return null;
 }
 
-async function openSaved(active) {
-  const tab = await chrome.tabs.create({ url: SAVED, active });
-  for (let tries = 0; tries < 50; tries += 1) {
-    await sleep(500);
-    if ((await chrome.tabs.get(tab.id)).status === "complete") break;
-  }
+async function openSaved(active, site = "facebook") {
+  const tab = await chrome.tabs.create({ url: SITES[site].saved, active });
+  await loaded(tab.id);
   return tab.id;
 }
 
-async function run(tabId, func) {
+async function loaded(tabId) {
+  for (let tries = 0; tries < 50; tries += 1) {
+    await sleep(500);
+    if ((await chrome.tabs.get(tabId)).status === "complete") break;
+  }
+}
+
+/** The address of Instagram's Saved page holds your name there, so it is looked up first. Returns "ok", "login" or "empty". */
+async function toSaved(tabId) {
+  const found = await run(tabId, () => CandyParse.findSaved(), "instagram");
+  if (found?.status !== "ok") return found?.status || "empty";
+  await sleep(2000);
+  await chrome.tabs.update(tabId, { url: found.url });
+  await loaded(tabId);
+  return "ok";
+}
+
+async function run(tabId, func, site = "facebook") {
   const target = { tabId };
-  await chrome.scripting.executeScript({ target, files: ["parse.js", "reader.js"] });
+  await chrome.scripting.executeScript({ target, files: SITES[site].files });
   const [{ result }] = await chrome.scripting.executeScript({ target, func });
   return result;
 }
@@ -167,7 +200,36 @@ async function check(byUser) {
   }
 }
 
-async function startImport() {
+/** The newest items of Instagram's Saved list, in a tab that closes again. Only when the user asks. */
+async function checkInstagram() {
+  if (busy) return;
+  busy = true;
+  let tabId = null;
+  const site = "instagram";
+  try {
+    if (await activeImport()) return;
+    const token = await paired();
+    await hub("/ext/ping", null, token);
+    tabId = await openSaved(true, site);
+    let status = await toSaved(tabId);
+    const at = Date.now();
+    const page = status === "ok" ? await run(tabId, () => CandyReader.readOnce(), site) : null;
+    status = page?.status || status;
+    if (status === "login") return await needsUser(site);
+    if (!page?.items?.length) return await note("problem", "No saved items could be read. The list may be empty, or Instagram changed its page.", site);
+    const result = await hub("/ext/items", { site, items: page.items, read: { at, list: page.items.map(({ id }) => id) } }, token);
+    const more = result.known ? "" : " Everything was new, so older saves may be missing. Use Import everything.";
+    await note("check", `Checked the newest items in Instagram Saved: ${result.added} new ${result.added === 1 ? "video" : "videos"}, ${result.unsupported} new ${result.unsupported === 1 ? "post" : "posts"}.${more}`, site);
+  } catch (error) {
+    await note("problem", plainly(error, "Check stopped", site), site);
+  } finally {
+    if (tabId !== null) await chrome.tabs.remove(tabId).catch(() => {});
+    busy = false;
+  }
+}
+
+async function startImport(site = "facebook") {
+  const { name } = SITES[site];
   const already = "Already busy. Wait for it to finish.";
   if (busy) throw new Error(already);
   busy = true;
@@ -176,18 +238,23 @@ async function startImport() {
     if (await activeImport()) throw new Error(already);
     await hub("/ext/ping", null, await paired());
     // Written before the tab opens, so a start that goes wrong always leaves a trace.
-    await note("import", "Import starting. Keep the Facebook tab that opens in view.");
-    const tabId = await openSaved(true);
-    await chrome.storage.session.set({ importTab: tabId });
+    await note("import", `Import starting. Keep the ${name} tab that opens in view.`, site);
+    const tabId = await openSaved(true, site);
+    if (site === "instagram") {
+      const status = await toSaved(tabId);
+      if (status === "login") return await needsUser(site);
+      if (status !== "ok") throw new Error("Instagram did not say whose Saved page this is. Sign in there, or look for an update of Candy Snatcher.");
+    }
+    await chrome.storage.session.set({ importTab: tabId, importSite: site });
     // Not awaited inside the page: it reports back with messages while it scrolls.
     // Written first, so it can't replace the outcome of an import that ends at once.
-    await note("import", "Import running. Keep the Facebook tab in view.");
-    await run(tabId, () => { CandyReader.importAll(); });
+    await note("import", `Import running. Keep the ${name} tab in view.`, site);
+    await run(tabId, () => { CandyReader.importAll(); }, site);
   } catch (error) {
     if (error.message === already) throw error;
     await chrome.storage.session.remove("importTab");
-    const text = plainly(error, "Import stopped");
-    await note("problem", text);
+    const text = plainly(error, "Import stopped", site);
+    await note("problem", text, site);
     throw new Error(text);
   } finally {
     busy = false;
@@ -196,26 +263,27 @@ async function startImport() {
 }
 
 async function importItems(items, read) {
-  return hub("/ext/items", { site: "facebook", items, read }, await paired());
+  const { importSite: site = "facebook" } = await chrome.storage.session.get("importSite");
+  return hub("/ext/items", { site, items, read }, await paired());
 }
 
 async function importDone({ outcome, found, collections = 0, empty = [], unread = [] }) {
-  const { importTab } = await chrome.storage.session.get("importTab");
+  const { importTab, importSite: site = "facebook" } = await chrome.storage.session.get(["importTab", "importSite"]);
   await chrome.storage.session.remove("importTab");
-  if (outcome === "login") return facebookNeedsUser();
+  if (outcome === "login") return needsUser(site);
   if (outcome === "done" || outcome === "stopped") {
     const complete = outcome === "done" && !unread.length;
-    await chrome.storage.local.set({ blocked: false, unreadable: 0, ...(complete ? { imported: true } : {}) });
-    const total = `${found} saved items read, ${collections} ${collections === 1 ? "collection" : "collections"}.`;
+    if (site === "facebook") await chrome.storage.local.set({ blocked: false, unreadable: 0, ...(complete ? { imported: true } : {}) });
+    const total = `${found} saved items read${site === "facebook" ? `, ${collections} ${collections === 1 ? "collection" : "collections"}` : ""}.`;
     const nothingIn = empty.length ? ` Empty: ${empty.join(", ")}.` : "";
     if (outcome === "done" && unread.length) {
-      await note("problem", `Import not complete. Run it again later to get the rest. ${total} Not read to the end: ${unread.join(", ")}.${nothingIn}`);
-    } else await note("import", `Import ${complete ? "finished" : "stopped"}: ${total}${nothingIn}`);
+      await note("problem", `Import not complete. Run it again later to get the rest. ${total} Not read to the end: ${unread.join(", ")}.${nothingIn}`, site);
+    } else await note("import", `Import ${complete ? "finished" : "stopped"}: ${total}${nothingIn}`, site);
     if (outcome === "done" && importTab) await chrome.tabs.remove(importTab).catch(() => {});
     return undefined;
   }
   const reason = outcome === "empty" ? "No saved items could be read." : outcome;
-  return note("problem", `Import stopped after ${found} items: ${reason}`);
+  return note("problem", `Import stopped after ${found} items: ${reason}`, site);
 }
 
 async function status() {
@@ -257,8 +325,8 @@ const POPUP = {
   async outline({ tabId, item }) { await outline(tabId, item); },
   async login({ site, wanted }) { await setLogin(site, wanted); },
   // Answered at once: the popup closes when a tab opens, and it polls for the outcome.
-  async check() { check(true); },
-  async import() { await startImport(); },
+  async check({ site }) { if (site === "instagram") checkInstagram(); else check(true); },
+  async import({ site }) { await startImport(site === "instagram" ? site : "facebook"); },
   async stop() {
     stopGathering = true;
     const importTab = await activeImport();
@@ -271,7 +339,7 @@ const POPUP = {
 /** Messages from the tab of the running import. */
 const READER = {
   "import-items": ({ items, read }) => importItems(items, read),
-  "import-progress": ({ text }) => note("import", text),
+  "import-progress": async ({ text }) => note("import", text, (await chrome.storage.session.get("importSite")).importSite),
   "import-done": importDone,
 };
 

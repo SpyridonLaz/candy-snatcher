@@ -12,10 +12,11 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from . import facebook
+from . import facebook, instagram
 
 SITE = "web"
 LOGIN_LIFETIME = 24 * 3600
+SAVED = {site.SITE: site for site in (facebook, instagram)}  # the sites whose Saved list can be read
 
 
 def outside_host(address: object) -> str:
@@ -57,11 +58,13 @@ class Job:
     extractors: list[str] | None  # None: any yt-dlp knows
     headers: dict[str, str] = field(default_factory=dict)
     seconds: float = 0  # how long the video should be; 0: unknown
+    part: int = 0  # which item of a post that holds more; 0: the first
 
 
 def job_for(item: dict) -> Job:
-    if item["site"] == facebook.SITE:
-        return Job(item["source_url"], facebook.FOLDER, facebook.file_tag(item["site_id"]), "Facebook", "facebook.com", facebook.EXTRACTORS)
+    if site := SAVED.get(item["site"]):
+        part = json.loads(item["request"] or "{}").get("part", 0)
+        return Job(item["source_url"], site.FOLDER, site.file_tag(item["site_id"]), site.NAME, site.HOST, site.EXTRACTORS, part=part)
     request = json.loads(item["request"])
     headers = {name: request[key] for name, key in (("Referer", "referer"), ("User-Agent", "agent")) if request.get(key)}
     page = request["how"] == "page"

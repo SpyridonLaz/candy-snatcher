@@ -27,6 +27,11 @@ const ORDERS = {
   check: () => check(true),
   import: () => startImport(),
   pictures: () => gatherPictures(),
+  /** The same for a site that came later; an extension that does not know it does nothing. */
+  site: ({ site, what }) => {
+    if (site !== "instagram") return undefined;
+    return { check: () => checkInstagram(), import: () => startImport(site), pictures: () => gatherPictures(site) }[what]?.();
+  },
   stop: async () => {
     stopGathering = true;
     const importTab = await activeImport();

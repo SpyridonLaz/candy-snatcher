@@ -6,13 +6,32 @@ import json
 import shutil
 from pathlib import Path
 
-from . import autostart, burrow, downloader, extension_folder, facebook, files, snatch
+from . import autostart, burrow, downloader, extension_folder, facebook, files, instagram, snatch
 from .access import Access
 from .agent.tools import Agents
 from .library import Library
 from .link import Link
 from .tools import Tools
 from .worker import Worker
+
+
+def adopt_instagram(library: Library, code: str) -> None:
+    library.adopt(instagram.SITE, code, instagram.video_url(code), lambda address: instagram.id_in(address) == code)
+
+
+def take_post(library: Library, code: str, pictures: str, videos: list[int], title: str = "") -> bool:
+    """What the browser found in an Instagram post. pictures: the request for them, or "". videos: their places in the post.
+    The pictures stay one item; every video is one of its own, because the library knows one file per video."""
+    videos = list(dict.fromkeys(videos))
+    own = pictures or json.dumps({"part": videos.pop(0)})
+    if not library.want_post(code, own, title):
+        return False
+    parts = [instagram.part_id(code, place) for place in videos]
+    for place, part in zip(videos, parts):
+        library.add_item(instagram.SITE, part, instagram.video_url(code, place), title, True, json.dumps({"part": place}))
+    if parts:
+        library.slot_in(instagram.SITE, [code, *parts])  # next to the rest of their post
+    return True
 
 
 def take(library: Library, worker: Worker, data: dict, title: str = "") -> str:
@@ -22,6 +41,10 @@ def take(library: Library, worker: Worker, data: dict, title: str = "") -> str:
     if isinstance(page, str) and (video_id := facebook.id_in(page)) and data.get("how") == "page":
         new = library.add_item(facebook.SITE, video_id, facebook.video_url(video_id), title, True)
         state = "added" if new else "again" if library.retry_known(facebook.SITE, video_id) else "known"
+    elif isinstance(page, str) and (code := instagram.id_in(page)) and data.get("how") == "page":
+        adopt_instagram(library, code)
+        new = library.add_item(instagram.SITE, code, instagram.video_url(code), title, True)
+        state = "added" if new else "again" if library.retry_known(instagram.SITE, code) else "known"
     else:
         site_id, page, wanted = snatch.read(data)
         state = library.snatch(
@@ -63,12 +86,14 @@ class Hub:
             "counts": self.library.counts(),
             "groups": self.library.groups(),
             "stale_posts": self.library.stale_posts(),
+            "instagram_posts": self.library.waiting_posts(),
             "clients": [client | {"here": client["id"] in here} for client in self.library.clients()],
             "autostart": autostart.enabled(),
             "backup_reported": reported,
             "tools": self.tools.state(),
             "agents": self.agents.state(),
             "report": json.loads(self.library.get("report", "null")),
+            "instagram_report": json.loads(self.library.get("report_instagram", "null")),
             "version": self.library.version(),
         }
 
@@ -108,9 +133,10 @@ class Hub:
         """An own name for a site; an empty one brings the original back."""
         self.library.name_site(site, self._name(name))
 
-    def tell_browser(self, command: str) -> None:
+    def tell_browser(self, command: str, site: str = facebook.SITE) -> None:
         """check, import, pictures or stop. Raises ValueError when no browser listens."""
-        if not self.link.send(command):
+        # An extension from before Instagram does not know "site", so it never reads Facebook instead.
+        if not (self.link.send(command) if site == facebook.SITE else self.link.send("site", site=site, what=command)):
             raise ValueError("Your browser is not connected. Open it, and check that the extension is installed.")
 
     def set_archive(self, folder: str) -> Path:

@@ -28,6 +28,7 @@ async function show() {
   $("import").hidden = state.importing;
   $("import").disabled = state.busy;
   $("import").textContent = state.starting ? "Starting import…" : "Import everything";
+  for (const id of ["import-instagram", "check-instagram"]) $(id).disabled = state.busy || state.importing;
   $("stop").hidden = !state.importing && !state.gathering;
   $("last").textContent = state.last ? `${time(state.last.at)}: ${state.last.text}` : "Not checked yet.";
   $("last").classList.toggle("bad", state.last?.kind === "problem");
@@ -37,11 +38,11 @@ async function show() {
   if (state.problem) problem(state.problem);
 }
 
-function press(id, type) {
+function press(id, type, extra = {}) {
   $(id).addEventListener("click", async () => {
     problem("");
     $(id).disabled = true;
-    try { await ask(type); } catch (error) { problem(error.message); }
+    try { await ask(type, extra); } catch (error) { problem(error.message); }
     $(id).disabled = false;
     await show().catch(() => {});
   });
@@ -156,6 +157,8 @@ $("again").addEventListener("click", look);
 
 press("check", "check");
 press("import", "import");
+press("import-instagram", "import", { site: "instagram" });
+press("check-instagram", "check", { site: "instagram" });
 press("stop", "stop");
 press("resume", "resume");
 press("library", "library");
