@@ -266,10 +266,13 @@ def download(
     if path is None or not path.is_file() or path.stat().st_size == 0:
         raise DownloadProblem("The download finished without a video file.")
 
+    title = info.get("title") or ""
+    if info.get("extractor_key") == "Instagram" and (caption := " ".join(str(info.get("description") or "").split())):
+        title = caption[:300]  # its own title is only "Video by <name>"
     day = info.get("upload_date") or ""
     return Result(
         path=path,
-        title=_COUNTS.sub("", clean_text(info.get("title") or "")),
+        title=_COUNTS.sub("", clean_text(title)),
         creator=clean_text(info.get("uploader") or info.get("channel") or ""),
         date=f"{day[:4]}-{day[4:6]}-{day[6:8]}" if re.fullmatch(r"\d{8}", day) else "",
         duration=info.get("duration") or measure(path),
