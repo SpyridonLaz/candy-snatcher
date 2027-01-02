@@ -1,7 +1,7 @@
 """Posts with pictures in the window: the small picture, the tiles, the player and the Save pictures button."""
 
 import pytest
-from PySide6.QtCore import QPoint, Qt, QUrl
+from PySide6.QtCore import QObject, QPoint, Qt, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
@@ -232,7 +232,7 @@ def test_the_controls_hide_by_themselves_and_come_back(qapp, window, warnings, p
     ready(qapp, desktop)
     player = one(desktop, "Player")
     rest = controls_timer(player)
-    rest.setProperty("interval", 100)
+    rest.setProperty("interval", 400)  # 100 ms can fire at once: Qt's animation clock may be that far ahead
     run(player, f"show({posts[number]})")
 
     def awake():
@@ -245,7 +245,7 @@ def test_the_controls_hide_by_themselves_and_come_back(qapp, window, warnings, p
         return awake()
 
     def stay():
-        settle(qapp, 0.5)  # five times the interval
+        settle(qapp, 1.0)  # two and a half times the interval
         return awake() and rest.property("running") and tick()
 
     pump(qapp, lambda: not awake())
@@ -277,4 +277,43 @@ def test_the_controls_hide_by_themselves_and_come_back(qapp, window, warnings, p
 
         run(player, "toggle()")  # paused
         assert not player.property("playing") and stay()
+    assert warnings == []
+
+
+def test_a_pointer_resting_over_a_playing_video_lets_the_controls_hide(qapp, window, warnings, posts, clip):
+    """Qt reports the pointer's point again with every frame of the video, which is not a move."""
+    if not clip:
+        pytest.skip("no ffmpeg, so there is no video to play")
+    desktop = window()
+    ready(qapp, desktop)
+    player = one(desktop, "Player")
+    rest = controls_timer(player)
+    rest.setProperty("interval", 400)  # four frames of the clip: a wake by every frame never lets it run out
+    run(player, f"show({posts[0]})")
+    pump(qapp, lambda: player.property("playing"))
+
+    middle = desktop.window.contentItem().boundingRect().center().toPoint()
+    for x in (30, 0):
+        QTest.mouseMove(desktop.window, middle + QPoint(x, 0))
+    [over_video] = [h for h in player.findChildren(QObject) if "HoverHandler" in h.metaObject().className()
+                    and any("VideoOutput" in c.metaObject().className() for c in h.parent().childItems())]
+
+    def resting_over_the_playing_video():
+        before = media(player).property("position")
+        pump(qapp, lambda: media(player).property("position") != before, seconds=2)  # frames keep coming
+        return over_video.property("hovered") and player.property("playing")
+
+    def hidden():
+        return not player.property("awake") and not rest.property("running")
+
+    assert resting_over_the_playing_video()
+    pump(qapp, hidden, seconds=4)
+    settle(qapp, 0.6)
+    assert hidden() and resting_over_the_playing_video()
+
+    QTest.mouseMove(desktop.window, middle + QPoint(40, 20))  # a real move
+    pump(qapp, lambda: player.property("awake"), seconds=1)
+    assert rest.property("running")
+    pump(qapp, hidden, seconds=4)
+    assert resting_over_the_playing_video()
     assert warnings == []

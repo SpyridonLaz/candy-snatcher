@@ -142,7 +142,8 @@ Item {
 
         HoverHandler {
             cursorShape: player.awake ? Qt.ArrowCursor : Qt.BlankCursor
-            onPointChanged: player.wake()
+            readonly property point spot: point.scenePosition   // point itself also changes with every frame of the video
+            onSpotChanged: player.wake()
         }
         TapHandler {
             onTapped: (point, button) => {
