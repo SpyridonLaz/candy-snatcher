@@ -14,6 +14,9 @@ Rectangle {
     function settleAgain() { ready = false; if (asked && inSight) settle.restart(); else settle.stop() }
     onAskedChanged: { lines.positionViewAtBeginning(); settleAgain() }
     onInSightChanged: settleAgain()
+    onXChanged: settleAgain()
+    onYChanged: settleAgain()
+    function answer(allow) { no.focus = false; yes.focus = false; hub.answerAgent(asked, allow) }   // the next question needs its own click
     Timer { id: settle; interval: 800; onTriggered: card.ready = true }
 
     visible: now !== null
@@ -46,8 +49,8 @@ Rectangle {
         RowLayout {
             spacing: Theme.s
             Label { Layout.fillWidth: true; soft: true; text: card.waiting.length > 1 ? `${card.waiting.length - 1} more after this` : "" }
-            Press { text: "No"; enabled: card.ready; onClicked: hub.answerAgent(card.asked, false) }
-            Press { text: "Allow"; main: true; enabled: card.ready; onClicked: hub.answerAgent(card.asked, true) }
+            Press { id: no; text: "No"; enabled: card.ready; onClicked: card.answer(false) }
+            Press { id: yes; text: "Allow"; main: true; enabled: card.ready; onClicked: card.answer(true) }
         }
     }
 }

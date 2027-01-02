@@ -13,6 +13,7 @@ Window {
     property string site: ""           // all videos of one site
     property int before: Window.Windowed
 
+    readonly property bool roomy: width >= 1160     // the library fits beside the chat; else the chat lies over it
     readonly property bool full: visibility === Window.FullScreen
     function setFull(wanted) {
         if (wanted === full) return
@@ -30,6 +31,15 @@ Window {
         if (where === "library") library.focusGrid()
     }
 
+    // Claude may open something while the user types the next message: the words keep going to the chat.
+    function keepTyping(work) { const typing = talk.typing; work(); if (typing) talk.focusField() }
+    function toggleChat() {
+        if (!chat.state.offered) return
+        if (!talk.visible) talk.open()
+        else if (!talk.typing && talk.ready) talk.focusField()
+        else talk.close()
+    }
+
     function present(view) {
         player.hide()
         go("library", view.kind, view.site)
@@ -45,7 +55,17 @@ Window {
 
     onVisibleChanged: {
         hub.watch(visible)
-        if (!visible) player.hide()
+        if (!visible) { player.hide(); voice.stop() }
+    }
+    onVisibilityChanged: (visibility) => { if (visibility === Window.Minimized) voice.stop() }
+    // The microphone can't tell a video's sound from the user.
+    readonly property bool loud: player.playing && !player.muted && player.volume > 0
+    onLoudChanged: voice.deaf(loud)
+    function toggleVoice() {
+        if (voice.state.on) { voice.stop(); return }
+        if (!chat.state.offered || full) return
+        if (!talk.visible) talk.open()
+        if (talk.ready) talk.talk()
     }
 
     Settings {
@@ -68,11 +88,13 @@ Window {
         place: window.place
         kind: window.kind
         site: window.site
+        talking: talk.visible
         onChosen: (where, which, group) => window.go(where, which, group)
+        onChatWanted: talk.visible ? talk.close() : talk.open()
     }
     Item {
         enabled: !player.visible
-        anchors { left: sidebar.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: sidebar.right; right: parent.right; rightMargin: talk.visible && window.roomy ? talk.width : 0; top: parent.top; bottom: parent.bottom }
         Library {
             id: library
             anchors.fill: parent
@@ -87,36 +109,63 @@ Window {
         Downloads { anchors.fill: parent; visible: window.place === "downloads"; onSettingsWanted: { window.go("settings"); settings.showPrograms() } }
         Preferences { id: settings; anchors.fill: parent; visible: window.place === "settings" }
     }
+    Chat {
+        id: talk
+        anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+        width: window.roomy ? 380 : 360
+        covered: card.visible && card.inChat ? card.height + Theme.l : 0
+        opacity: window.full ? 0 : 1
+        enabled: !window.full
+        onClosed: if (player.visible) player.forceActiveFocus(); else if (window.place === "library") library.focusGrid()
+        onItemWanted: (itemId) => window.play(itemId)
+        onVoiceSetupWanted: { player.hide(); window.go("settings"); settings.showVoice() }
+    }
     Player {
         id: player
-        anchors.fill: parent
+        anchors { fill: parent; rightMargin: talk.visible && !window.full ? talk.width : 0 }
         full: window.full
         onFullWanted: (wanted) => window.setFull(wanted)
         onClosed: (itemId) => { window.setFull(false); library.reveal(itemId) }
     }
-    ApprovalCard { anchors { right: parent.right; bottom: parent.bottom; margins: Theme.xl; bottomMargin: Theme.xl + (player.visible ? player.controls : 0) } }
+    ApprovalCard {
+        id: card
+        readonly property bool inChat: talk.visible && talk.ready && !window.full
+        width: inChat ? talk.width - 2 * Theme.l : 400
+        anchors { right: parent.right; bottom: parent.bottom; margins: inChat ? Theme.l : Theme.xl }
+        anchors.bottomMargin: inChat ? talk.foot + 2 * Theme.l : Theme.xl + (player.visible ? player.controls : 0)
+    }
+    VoiceBar {
+        visible: voice.state.on && window.full       // elsewhere the chat shows it
+        onVideo: true
+        width: 300
+        anchors { top: parent.top; right: parent.right; margins: Theme.l }
+    }
     Toast { id: toast }
 
     Connections {
         target: hub
         function onSaid(text, bad) { toast.say(text, bad) }
-        function onViewWanted(view) { window.present(view) }
-        function onPlayWanted(itemId) { window.play(itemId) }
+        function onViewWanted(view) { window.keepTyping(() => window.present(view)) }
+        function onPlayWanted(itemId) { window.keepTyping(() => window.play(itemId)) }
         function onLibraryChanged() {
             videos.refresh(library.atTop && !player.visible)
             queued.refresh(true); failed.refresh(true); unsupported.refresh(true); skipped.refresh(true)
         }
     }
+    Connections { target: chat; function onSaid(text) { toast.say(text, true) } }
+    Connections { target: voice; function onSaid(text) { toast.say(text, true) } }
     Connections {
         target: videos
         function onCountChanged() {
             const itemId = window.wantedVideo
-            if (itemId && videos.indexOf(itemId) >= 0) { window.wantedVideo = 0; player.show(itemId) }
+            if (itemId && videos.indexOf(itemId) >= 0) { window.wantedVideo = 0; window.keepTyping(() => player.show(itemId)) }
         }
     }
     Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.kind, window.site); library.focusSearch() } }
+    Shortcut { sequence: "Ctrl+J"; enabled: !window.full; onActivated: window.toggleChat() }
+    Shortcut { sequence: "Ctrl+M"; autoRepeat: false; onActivated: window.toggleVoice() }
     Shortcut { sequence: "Ctrl+1"; enabled: !player.visible; onActivated: window.go("library") }
     Shortcut { sequence: "Ctrl+2"; enabled: !player.visible; onActivated: window.go("downloads") }
     Shortcut { sequence: "Ctrl+3"; enabled: !player.visible; onActivated: window.go("settings") }
-    Component.onCompleted: { queued.show("", "", "newest"); failed.show("", "", "newest"); unsupported.show("", "", "newest"); skipped.show("", "", "newest") }
+    Component.onCompleted: { voice.check(); queued.show("", "", "newest"); failed.show("", "", "newest"); unsupported.show("", "", "newest"); skipped.show("", "", "newest") }
 }

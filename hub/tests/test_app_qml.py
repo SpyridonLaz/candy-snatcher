@@ -347,10 +347,9 @@ def test_settings_offers_installs_cancels_and_tries_again(qapp, window, warnings
     run(desktop.window.contentItem().childItems()[0], "window.go('settings')")
     pump(qapp, lambda: shows("Not installed."))
     assert "Ready. Found on this PC." in labels(desktop, "Preferences")
-    offered = [words for words in buttons(desktop, "Preferences") if words.startswith("Install (")]
-    assert offered == ["Install (178 MB)"]
-    [button] = [p for p in items(one(desktop, "Preferences"), "Press") if p.isVisible() and p.property("text") == offered[0]]
-    assert run(button, "Accessible.name") == "Install ffmpeg"
+    # the programs only: the voice conversation further up is offered with an "Install (...)" button too
+    offered = [p for p in items(one(desktop, "Preferences"), "Press") if p.isVisible() and run(p, "Accessible.name") in ("Install ffmpeg", "Install Deno")]
+    assert [(p.property("text"), run(p, "Accessible.name")) for p in offered] == [("Install (178 MB)", "Install ffmpeg")]
 
     def bars():
         return [bar for bar in items(one(desktop, "Preferences"), "Meter") if bar.isVisible()]

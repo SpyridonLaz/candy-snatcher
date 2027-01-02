@@ -24,6 +24,7 @@ from yt_dlp.utils import _jsruntime
 from candy_hub import config, downloader, tools
 from candy_hub.access import Access
 from candy_hub.service import Hub
+from candy_hub.voice.parts import VOICE
 from helpers import FakeDownload, make_worker
 
 REAL_FINDERS = dict(tools.FINDERS)
@@ -823,3 +824,125 @@ def test_the_installed_deno_is_said_to_be_ours(versions):
     config.tools_dir().mkdir(parents=True)
     (config.tools_dir() / "deno.exe").write_bytes(b"x")
     assert REAL_FINDERS["deno"]() == "Installed by Candy Snatcher."
+
+
+# several files used as they come (a Pack)
+def pack(server, folder, *bodies, **serve):
+    """A Pack of these files, below `folder`; file n is data/n.bin."""
+    parts = []
+    for number, body in enumerate(bodies):
+        server.pages[f"/{number}.bin"] = serve.get(f"serve{number}", send(body))
+        parts.append(tools.Part("The voice", f"data/{number}.bin", server.url(f"/{number}.bin"), len(body), hashlib.sha256(body).hexdigest()))
+    return tools.Pack("voice", "Voice", "why", lambda: folder, tuple(parts))
+
+
+def files(folder):
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
+
+
+ONE_BODY, TWO_BODY = b"1" * 300_000, b"2" * 100_000
+
+
+def test_a_pack_is_installed_below_its_folder_and_found_as_installed(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY, TWO_BODY)
+    managed = manage(made)
+    finish(managed[0].install("voice"))
+    assert files(tmp_path / "voice") == ["data/0.bin", "data/1.bin"]
+    assert (tmp_path / "voice" / "data" / "1.bin").read_bytes() == TWO_BODY
+    entry = one(managed[0], "voice")
+    assert entry["found"] == "Installed by Candy Snatcher." and not entry["problem"] and not entry["installing"]
+    assert entry["size"] == made.size == 400_000 and made.complete()
+
+
+def test_the_progress_of_a_pack_never_goes_back_and_stays_below_100(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY, TWO_BODY)
+    seen = []
+    tools.install_pack(made, seen.append, threading.Event())
+    assert seen == sorted(seen) and 0 <= seen[0] and seen[-1] == 99
+
+
+def test_a_file_with_the_wrong_content_never_gets_its_name(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY, TWO_BODY, serve1=send(b"3" * len(TWO_BODY)))
+    managed = manage(made)
+    finish(managed[0].install("voice"))
+    assert files(tmp_path / "voice") == ["data/0.bin"], "the finished file stays, nothing of the bad one"
+    entry = one(managed[0], "voice")
+    assert entry["found"] == "" and NOT_EXPECTED in entry["problem"]
+    assert not made.complete()
+
+
+def test_the_next_try_fetches_only_what_is_missing(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY, TWO_BODY, serve1=send(b"", status=404))
+    managed = manage(made)
+    finish(managed[0].install("voice"))
+    assert one(managed[0], "voice")["problem"]
+    server.pages["/0.bin"] = send(b"", status=500)  # asking again would fail
+    server.pages["/1.bin"] = send(TWO_BODY)
+    finish(managed[0].install("voice"))
+    assert made.complete() and not one(managed[0], "voice")["problem"]
+
+
+def test_a_file_of_the_wrong_size_is_not_found_and_is_replaced(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY)
+    (tmp_path / "voice" / "data").mkdir(parents=True)
+    (tmp_path / "voice" / "data" / "0.bin").write_bytes(b"short")
+    assert not made.complete()
+    tools.install_pack(made, lambda percent: None, threading.Event())
+    assert (tmp_path / "voice" / "data" / "0.bin").read_bytes() == ONE_BODY
+
+
+def test_cancelling_a_pack_keeps_finished_files_and_removes_the_part(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY, TWO_BODY)
+    server.pages["/1.bin"] = stalls(server, TWO_BODY, then_finishes=True)
+    managed = manage(made)
+    working = managed[0].install("voice")
+    wait(lambda: (tmp_path / "voice" / "data" / "1.bin.part").is_file())
+    assert not (tmp_path / "voice" / "data" / "1.bin").exists()
+    managed[0].cancel("voice")
+    server.release.set()
+    finish(working)
+    assert files(tmp_path / "voice") == ["data/0.bin"]
+    assert not one(managed[0], "voice")["problem"] and one(managed[0], "voice")["found"] == ""
+
+
+def test_a_part_left_by_a_quit_is_removed_at_the_next_look(server, tmp_path):
+    made = pack(server, tmp_path / "voice", ONE_BODY, TWO_BODY)
+    (tmp_path / "voice" / "data").mkdir(parents=True)
+    (tmp_path / "voice" / "data" / "1.bin.part").write_bytes(b"half")
+    manage(made)[0].look()
+    assert files(tmp_path / "voice") == []
+
+
+def test_a_full_drive_leaves_no_part(server, tmp_path, monkeypatch):
+    made = pack(server, tmp_path / "voice", ONE_BODY)
+
+    def replace(source, target):
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(tools.os, "replace", replace)
+    with pytest.raises(ValueError, match="The drive is full."):
+        tools.install_pack(made, lambda percent: None, threading.Event())
+    assert files(tmp_path / "voice") == []
+
+
+def test_the_message_about_a_wrong_voice_file_reads_well(server, tmp_path):
+    server.pages["/x.bin"] = send(b"wrong")
+    name = VOICE.parts[0].name
+    made = tools.Pack("voice", VOICE.name, "why", lambda: tmp_path / "voice", (tools.Part(name, "x.bin", server.url("/x.bin"), 5, "0" * 64),))
+    with pytest.raises(ValueError) as error:
+        tools.install_pack(made, lambda percent: None, threading.Event())
+    assert "The The" not in str(error.value), str(error.value)
+
+
+def test_a_pack_cancelled_when_a_file_has_just_arrived_does_not_keep_it(server, tmp_path, monkeypatch):
+    made = pack(server, tmp_path / "voice", ONE_BODY)
+    stop = threading.Event()
+
+    def fetch(part, working, progress, event):
+        working.write_bytes(ONE_BODY)
+        stop.set()
+
+    monkeypatch.setattr(tools, "_fetch", fetch)
+    with pytest.raises(tools.Cancelled):
+        tools.install_pack(made, lambda percent: None, stop)
+    assert files(tmp_path / "voice") == []

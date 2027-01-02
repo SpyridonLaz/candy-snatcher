@@ -43,6 +43,40 @@ class Tool:
     ask: str = "--version"  # makes it say its version and stop
 
 
+@dataclass(frozen=True)
+class Part:
+    name: str  # what the user is told when it can't be had
+    file: str
+    url: str
+    size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Pack:
+    """Several files that are used as they come, each in its own place below one folder."""
+
+    key: str
+    name: str
+    why: str
+    folder: Callable[[], Path]
+    parts: tuple[Part, ...]
+
+    @property
+    def size(self) -> int:
+        return sum(part.size for part in self.parts)
+
+    def has(self, part: Part) -> bool:
+        """Only a checked file ever gets this name, so the size is enough."""
+        try:
+            return (self.folder() / part.file).stat().st_size == part.size
+        except OSError:
+            return False
+
+    def complete(self) -> bool:
+        return all(self.has(part) for part in self.parts)
+
+
 TOOLS = (
     Tool(
         "ffmpeg", "ffmpeg", "Puts videos together and makes the still pictures. Nothing is downloaded without it.",
@@ -111,8 +145,8 @@ def _trust() -> ssl.SSLContext:
     return context
 
 
-def _fetch(tool: Tool, target: Path, on_progress: Callable[[int], None], stop: threading.Event) -> None:
-    """Saves the zip. Raises ValueError with a readable reason unless it is exactly the expected file."""
+def _fetch(tool: Tool | Part, target: Path, on_progress: Callable[[int], None], stop: threading.Event) -> None:
+    """Saves the file. Raises ValueError with a readable reason unless it is exactly the expected file."""
     digest, done = hashlib.sha256(), 0
     unreachable = f"{tool.name} could not be downloaded. Check the internet connection, then try again."
     with target.open("wb") as out:
@@ -172,26 +206,53 @@ def install(tool: Tool, on_progress: Callable[[int], None], stop: threading.Even
             raise ValueError("The drive is full.") from error
         raise ValueError(f"{tool.name} could not be saved: {error.strerror or error}") from error
     finally:
-        for left in (packed, working):
+        _remove(packed)
+        _remove(working)
+
+
+def install_pack(pack: Pack, on_progress: Callable[[int], None], stop: threading.Event) -> None:
+    """Downloads and checks what is missing. Finished files stay when it fails, so the next try goes on from there."""
+    before = 0
+    for part in pack.parts:
+        if not pack.has(part):
+            target = pack.folder() / part.file
+            working = target.with_name(f"{target.name}.part")
             try:
-                left.unlink(missing_ok=True)
-            except OSError:
-                log.warning("%s could not be removed", left)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _fetch(part, working, lambda percent: on_progress(min(99, (before + part.size * percent // 100) * 100 // pack.size)), stop)
+                if stop.is_set():
+                    raise Cancelled
+                os.replace(working, target)
+            except OSError as error:
+                if error.errno == errno.ENOSPC:
+                    raise ValueError("The drive is full.") from error
+                raise ValueError(f"{pack.name} could not be saved: {error.strerror or error}") from error
+            finally:
+                _remove(working)
+        before += part.size
 
 
-def _clear_leftovers() -> None:
+def _remove(left: Path) -> None:
+    try:
+        left.unlink(missing_ok=True)
+    except OSError:
+        log.warning("%s could not be removed", left)
+
+
+def _clear_leftovers(tools: tuple[Tool | Pack, ...]) -> None:
     """Quitting during an installation leaves its files."""
+    for one in tools:
+        if isinstance(one, Pack):
+            for part in one.parts:
+                _remove(one.folder() / f"{part.file}.part")
     for left in config.tools_dir().glob("*.part.*"):
-        try:
-            left.unlink()
-        except OSError:
-            log.warning("%s could not be removed", left)
+        _remove(left)
 
 
 class Tools:
     """What is installed and what is being installed. Every call may come from any thread."""
 
-    def __init__(self, on_installed: Callable[[], None] = lambda: None, tools: tuple[Tool, ...] = TOOLS):
+    def __init__(self, on_installed: Callable[[], None] = lambda: None, tools: tuple[Tool | Pack, ...] = TOOLS):
         self._tools = {tool.key: tool for tool in tools}
         self._on_installed = on_installed
         self._lock = threading.Lock()
@@ -200,7 +261,7 @@ class Tools:
         self._running: dict[str, threading.Event] = {}  # set to stop
         self._percent: dict[str, int] = {}
         self._problem: dict[str, str] = {}
-        _clear_leftovers()
+        _clear_leftovers(tools)
 
     def state(self) -> list[dict]:
         with self._lock:
@@ -225,7 +286,8 @@ class Tools:
             return
         try:
             for key in self._tools:
-                found = FINDERS[key]()
+                tool = self._tools[key]
+                found = ("Installed by Candy Snatcher." if tool.complete() else "") if isinstance(tool, Pack) else FINDERS[key]()
                 with self._lock:
                     self._found[key] = found
                     if found:
@@ -251,7 +313,7 @@ class Tools:
             if stop := self._running.get(key):
                 stop.set()
 
-    def _install(self, tool: Tool, stop: threading.Event) -> None:
+    def _install(self, tool: Tool | Pack, stop: threading.Event) -> None:
         problem, installed = "", False
 
         def progress(percent: int) -> None:
@@ -259,7 +321,7 @@ class Tools:
                 self._percent[tool.key] = percent
 
         try:
-            install(tool, progress, stop)
+            (install_pack if isinstance(tool, Pack) else install)(tool, progress, stop)
             installed = True
             log.info("%s was installed", tool.name)
             self.look(wait=True)

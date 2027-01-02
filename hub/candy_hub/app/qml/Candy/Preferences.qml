@@ -11,14 +11,16 @@ Item {
     property int clientsBefore: 0
     property string agentHow: ""     // what to do with the setup that was just copied
 
-    onVisibleChanged: if (visible) hub.checkTools(); else { code = ""; agentHow = ""; agents.adding = false }
+    onVisibleChanged: if (visible) { hub.checkTools(); voice.check() } else { code = ""; agentHow = ""; agents.adding = false }
     onNowChanged: if (code && now.clients.length > clientsBefore) { code = ""; hub.said("The browser is paired", false) }
     Timer {
         interval: 1000; repeat: true; running: page.code !== ""
         onTriggered: if (--page.secondsLeft <= 0) page.code = ""
     }
-    function showPrograms() {
-        Qt.callLater(() => scroller.contentY = Math.max(0, Math.min(all.y + programs.y - Theme.m, scroller.contentHeight - scroller.height)))
+    function showPrograms() { scrollTo(programs) }
+    function showVoice() { scrollTo(talking) }
+    function scrollTo(section) {
+        Qt.callLater(() => scroller.contentY = Math.max(0, Math.min(all.y + section.y - Theme.m, scroller.contentHeight - scroller.height)))
     }
     FolderDialog { id: chooser; title: "Where should your videos go?"; onAccepted: hub.setArchive(selectedFolder) }
 
@@ -114,6 +116,11 @@ Item {
                     + "Skipping, adding links, and more than 10 changes an hour wait for your Allow in this window."
                 Press { visible: !agents.adding; text: "Connect an agent"; onClicked: { page.agentHow = ""; agents.adding = true } }
                 below: [
+                    RowLayout {
+                        visible: chat.state.offered && chat.state.on
+                        Label { Layout.fillWidth: true; text: "Claude in this window (Ctrl+J), turned on" }
+                        Press { text: "Turn off"; quiet: true; onClicked: chat.turnOff() }
+                    },
                     Flow {
                         visible: agents.adding
                         Layout.fillWidth: true
@@ -145,6 +152,50 @@ Item {
                             Layout.fillWidth: true
                             soft: true; font.pixelSize: Theme.small
                             text: `${Theme.when(one.at)}, ${one.agent}: ${one.what}${end ? ` (${end})` : ""}`
+                        }
+                    }
+                ]
+            }
+            Section {
+                id: talking
+                readonly property var one: voice.files
+                readonly property bool missing: one.checked && !one.found
+                visible: chat.state.offered
+                title: "Talk with Claude"
+                note: "A spoken conversation in the chat (Ctrl+M). Speak to interrupt. What you say is understood on this PC and goes to Claude as text; the sound is never saved or sent. "
+                    + "The microphone is open only during a conversation, which ends by itself after two minutes of silence."
+                Press { visible: talking.missing && !talking.one.installing; text: talking.one.problem ? "Try again" : `Install (${Theme.megabytes(talking.one.size)})`; onClicked: voice.install() }
+                Press { visible: talking.one.installing && !talking.one.stopping; text: "Cancel"; quiet: true; onClicked: voice.cancel() }
+                below: [
+                    Label {
+                        Layout.fillWidth: true
+                        text: talking.one.stopping ? "Stopping…" : talking.one.installing ? `Installing, ${talking.one.percent}%` : talking.one.problem
+                            || (!talking.one.checked ? "Checking…" : talking.missing ? "Not installed yet." : "Choose a voice. You hear it when you click.")
+                        color: talking.one.problem && !talking.one.installing ? Theme.bad : Theme.text
+                    },
+                    Meter { Layout.fillWidth: true; visible: talking.one.installing; share: talking.one.percent / 100 },
+                    Label {
+                        Layout.fillWidth: true
+                        visible: talking.missing
+                        soft: true
+                        text: "It comes from Hugging Face and takes about a gigabyte of memory while you talk. By installing it you accept the terms of the Supertonic voices: lawful use, and no harm to others."
+                    },
+                    Press { visible: talking.missing; text: "Read the terms"; quiet: true; onClicked: hub.openLink(voice.terms) },
+                    Flow {
+                        visible: talking.one.found !== ""
+                        Layout.fillWidth: true
+                        spacing: Theme.s
+                        Repeater {
+                            model: ["F1", "F3", "M1", "M3"]
+                            Press {
+                                required property int index
+                                required property string modelData
+                                readonly property bool chosen: voice.state.voice === modelData
+                                glyph: chosen ? "\ue73e" : "\ue767"
+                                text: `Voice ${index + 1}`
+                                Accessible.name: chosen ? `${text}, chosen` : `Choose and hear ${text}`
+                                onClicked: voice.choose(modelData)
+                            }
                         }
                     }
                 ]

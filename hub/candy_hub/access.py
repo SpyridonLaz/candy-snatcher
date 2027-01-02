@@ -33,6 +33,8 @@ class Access:
         self._code: str | None = None
         self._code_until = 0.0
         self._code_tries = 0
+        self._lent = 0
+        self._guests: dict[str, dict] = {}  # agents the app itself runs, by the hash of their key; only in memory
 
     @staticmethod
     def host_ok(request: HTTPConnection) -> bool:
@@ -60,10 +62,27 @@ class Access:
         self._library.add_agent(name, _hash(token))
         return token
 
+    def lend(self, name: str) -> tuple[str, dict]:
+        """A key for an agent that the app runs itself, and who that is: {id, name, links}. links: addresses the user typed.
+        Their ids are below zero and never come back."""
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self._lent += 1
+            who = {"id": -self._lent, "name": name, "links": set()}
+            self._guests[_hash(token)] = who
+        return token, who
+
+    def take_back(self, who: dict) -> None:
+        with self._lock:
+            self._guests = {key: one for key, one in self._guests.items() if one is not who}
+
     def agent_of(self, request: HTTPConnection) -> dict | None:
         """The agent this request comes from, as {id, name}."""
         token = _token(request)
-        return self._library.agent_with(_hash(token)) if token else None
+        if not token:
+            return None
+        digest = _hash(token)
+        return self._guests.get(digest) or self._library.agent_with(digest)
 
     # pairing
     def new_code(self) -> dict:

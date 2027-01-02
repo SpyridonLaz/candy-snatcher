@@ -21,6 +21,16 @@
 | pycparser, sse-starlette | BSD 3-Clause | https://github.com/eliben/pycparser, https://github.com/sysid/sse-starlette |
 | httpx2, httpcore2 | BSD 3-Clause (httpx2 also MIT) | https://github.com/pydantic/httpx2 |
 | OpenTelemetry API (only its interface; nothing is sent), python-multipart | Apache 2.0 | https://github.com/open-telemetry/opentelemetry-python, https://github.com/Kludex/python-multipart |
+| NumPy | BSD 3-Clause (parts 0BSD, MIT, Zlib, CC0) | https://github.com/numpy/numpy |
+| ONNX Runtime | MIT | https://github.com/microsoft/onnxruntime |
+| onnx-asr | MIT | https://github.com/istupakov/onnx-asr |
+| pywebrtc-audio, with WebRTC's audio processing | Apache 2.0, WebRTC BSD 3-Clause | https://github.com/strands-labs/pywebrtc-audio, https://webrtc.org |
+| FlatBuffers | Apache 2.0 | https://github.com/google/flatbuffers |
+| Protocol Buffers | BSD 3-Clause | https://github.com/protocolbuffers/protobuf |
+| packaging | Apache 2.0 or BSD 2-Clause | https://github.com/pypa/packaging |
+| Parakeet TDT 0.6b v3 by NVIDIA, as ONNX by istupakov (not included; downloaded with the voice conversation; changed only in format) | CC BY 4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3, https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx |
+| Supertonic 3 by Supertone (not included; downloaded with the voice conversation) | Voices: OpenRAIL-M, with rules for their use. Example code our speaking part follows: MIT | https://huggingface.co/Supertone/supertonic-3 |
+| Silero VAD (not included; downloaded with the voice conversation) | MIT | https://github.com/snakers4/silero-vad |
 | pywin32 | PSF | https://github.com/mhammond/pywin32 |
 | Requests | Apache 2.0 | https://github.com/psf/requests |
 | certifi | MPL 2.0 | https://github.com/certifi/python-certifi |

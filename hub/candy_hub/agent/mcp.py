@@ -110,7 +110,7 @@ def _server(agents: Agents) -> MCPServer:
     def add_links(
         ctx: Context, links: Annotated[list[str], Field(min_length=1, max_length=MOST_LINKS, description="Addresses of pages with a video.")],
     ) -> dict:
-        """Download the video on each page. Only links the user gave or asked for. Always waits for the user's Allow."""
+        """Download the video on each page. Only links the user gave or asked for. Waits for the user's Allow, unless the user typed them in the app's own chat."""
         with _told(agents, ctx, "add_links") as who:
             return agents.add_links(who, links)
 
