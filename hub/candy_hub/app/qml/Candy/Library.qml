@@ -6,6 +6,8 @@ Item {
     id: library
     property string kind: ""         // videos, pictures or both
     property string site: ""         // all videos of one site
+    property int listId: 0             // one of the user's lists
+    readonly property var listed: Array.from(lists.all).find((one) => one.id === listId)
     property var picked: []          // only these, chosen by an agent
     property string heading: ""      // above what was picked
     property real tile: 200          // wanted width of a picture
@@ -21,7 +23,7 @@ Item {
         ["newest", "Newest saved"], ["oldest", "Oldest saved"], ["longest", "Longest first"],
         ["shortest", "Shortest first"], ["title", "By title"], ["creator", "By creator"]
     ]
-    function ask() { videos.show(words.text, kind, sort, site, picked) }
+    function ask() { videos.show(words.text, kind, sort, site, picked, listId) }
     function pick(ids, name) {
         heading = name
         if (!ids.length && !picked.length) return
@@ -38,6 +40,17 @@ Item {
     }
     onKindChanged: { words.clear(); ask(); grid.positionViewAtBeginning() }
     onSiteChanged: { words.clear(); ask(); grid.positionViewAtBeginning() }
+    onListIdChanged: { known = isThere(); words.clear(); ask(); grid.positionViewAtBeginning() }
+    property bool known: false       // the list in sight was in the sidebar: one that an agent just made comes a moment later
+    function isThere() { return Array.from(lists.all).some((one) => one.id === listId) }
+    Connections {
+        target: lists
+        function onChanged() {
+            const there = library.isThere()
+            if (library.listId && library.known && !there) Qt.callLater(library.everythingWanted)   // it was deleted
+            library.known = there
+        }
+    }
     onSortChanged: { ask(); grid.positionViewAtBeginning() }
     Component.onCompleted: ask()
 
@@ -47,7 +60,7 @@ Item {
         height: Theme.control
         spacing: Theme.m
         Text {
-            readonly property string shown: library.picked.length ? library.heading || "Picked for you" : library.kind === "videos" ? "Videos / Reels" : library.kind === "pictures" ? "Pictures" : library.site ? library.group?.name ?? library.site : "Everything"
+            readonly property string shown: library.picked.length ? library.heading || "Picked for you" : library.listId ? library.listed?.name ?? "" : library.kind === "videos" ? "Videos / Reels" : library.kind === "pictures" ? "Pictures" : library.site ? library.group?.name ?? library.site : "Everything"
             text: Theme.caps(shown); Accessible.name: shown
             textFormat: Text.PlainText
             font: Theme.display(library.width < 700 ? Theme.large : Theme.title); color: Theme.text
@@ -144,7 +157,7 @@ Item {
         }
         PointHandler { onActiveChanged: grid.byKeys = false }
     }
-    VideoMenu { id: menu; onPlay: library.opened(video.itemId); onRemove: deleting.ask(video) }
+    VideoMenu { id: menu; listId: library.listId; onPlay: library.opened(video.itemId); onRemove: deleting.ask(video) }
     DeleteBox { id: deleting; onAgreed: (itemId) => { justDeleted.restart(); videos.leave(itemId); hub.deleteItem(itemId) } }
     Timer { id: justDeleted; interval: 500 }   // a second Enter is not meant for the next video
     Connections { target: hub; function onDeleteEnded(itemId, gone) { videos.left(itemId, gone) } }
@@ -163,9 +176,15 @@ Item {
         action: "Choose a folder"; onActed: library.needsFolder()
     }
     Empty {
-        visible: videos.loaded && videos.count === 0 && hub.state.archive !== "" && words.text === ""
+        visible: videos.loaded && videos.count === 0 && hub.state.archive !== "" && words.text === "" && !library.listId
         glyph: "\ue714"; title: "Nothing here yet"
         advice: "Open a page with a video and press Snatch in the browser extension, or save a video on Facebook. It shows up here."
+    }
+    Empty {
+        visible: videos.loaded && videos.count === 0 && library.listId > 0 && words.text === ""
+        glyph: "\ue8fd"; title: "This list is empty"
+        advice: "Right click a video or picture and choose Add to a list, or ask for it in the chat."
+        action: "Show everything"; onActed: library.everythingWanted()
     }
     Empty {
         visible: videos.loaded && videos.count === 0 && words.text !== ""

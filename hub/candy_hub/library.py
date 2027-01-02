@@ -87,6 +87,17 @@ CREATE TABLE IF NOT EXISTS item_collections (
     collection_id INTEGER NOT NULL REFERENCES collections (id),
     PRIMARY KEY (item_id, collection_id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lists (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,  -- an agent may still know the number of a removed one
+    name       TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS list_items (
+    list_id  INTEGER NOT NULL REFERENCES lists (id),
+    item_id  INTEGER NOT NULL REFERENCES items (id),
+    added_at REAL NOT NULL,
+    PRIMARY KEY (list_id, item_id)
+) WITHOUT ROWID;
 """
 
 # Sites don't tell when something was saved, only in which order. saved_order puts that order on the clock:
@@ -100,12 +111,21 @@ SITE_OF = "CASE WHEN items.site='web' AND json_valid(request) THEN COALESCE(json
 SITE_NAMES = {"facebook": "Facebook", "instagram": "Instagram", "web": "Other sites"}
 SHOWN = "COALESCE(NULLIF(collections.label, ''), collections.name)"
 AGENT_LOG_KEPT = 1000  # actions
+MOST_LISTS = 200
 
 
 def plain(text: str) -> str:
     """For searching: no accents and no capitals, also in Greek."""
     letters = unicodedata.normalize("NFD", text or "")
     return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
+
+
+_UNSEEN = str.maketrans("", "", "\u200c\u200d\u115f\u1160\u3164\uffa0\u2800\ufe0e\ufe0f")
+
+
+def looks(text: str) -> str:
+    """The same for two names that a person can't tell apart; "" for one that shows nothing."""
+    return " ".join(plain(text).translate(_UNSEEN).split())
 
 
 # The ways to sort saved items. They take the rows as Library.items gives them: newest save first.
@@ -455,6 +475,69 @@ class Library:
             names[row["item_id"]].append(row["shown"])
         return names
 
+    # the user's own lists. They hold saved items; one that is deleted stays filed, in case it is brought back
+    def lists(self) -> list[dict]:
+        """Every list by name, and how many saved items it holds."""
+        return self._rows(
+            "SELECT lists.id, name, COUNT(items.id) AS count FROM lists LEFT JOIN list_items ON list_id=lists.id "
+            "LEFT JOIN items ON items.id=item_id AND status='done' GROUP BY lists.id ORDER BY plain(name), lists.id"
+        )
+
+    def _free_name(self, name: str, besides: int = 0) -> None:
+        """With the lock held. Two lists that read the same could not be told apart by word of mouth."""
+        wanted = looks(name)
+        if not wanted:
+            raise ValueError("A list needs a name.")
+        if any(looks(row["name"]) == wanted for row in self._db.execute("SELECT name FROM lists WHERE id<>?", (besides,))):
+            raise ValueError("There is a list with that name already.")
+
+    def _known_list(self, list_id: int) -> None:
+        if not self._db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
+            raise ValueError("That list is not there any more.")
+
+    def _file(self, list_id: int, item_ids: list[int]) -> int:
+        return self._db.execute(
+            "INSERT INTO list_items SELECT ?, id, ? FROM items WHERE status='done' AND id IN (SELECT value FROM json_each(?)) ON CONFLICT DO NOTHING",
+            (list_id, time.time(), json.dumps(item_ids)),
+        ).rowcount
+
+    def make_list(self, name: str, item_ids: list[int] = ()) -> int:
+        with self._lock, self._db:
+            self._free_name(name)
+            if self._db.execute("SELECT COUNT(*) FROM lists").fetchone()[0] >= MOST_LISTS:
+                raise ValueError(f"There are {MOST_LISTS} lists already. Delete one first.")
+            list_id = self._db.execute("INSERT INTO lists (name, created_at) VALUES (?, ?)", (name, time.time())).lastrowid
+            self._file(list_id, list(item_ids))
+            return list_id
+
+    def rename_list(self, list_id: int, name: str) -> None:
+        with self._lock, self._db:
+            self._known_list(list_id)
+            self._free_name(name, besides=list_id)
+            self._db.execute("UPDATE lists SET name=? WHERE id=?", (name, list_id))
+
+    def remove_list(self, list_id: int) -> None:
+        """Only the list: what is in it stays saved."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM list_items WHERE list_id=?", (list_id,))
+            self._db.execute("DELETE FROM lists WHERE id=?", (list_id,))
+
+    def put_in_list(self, list_id: int, item_ids: list[int]) -> int:
+        """How many were not in it yet."""
+        with self._lock, self._db:
+            self._known_list(list_id)
+            return self._file(list_id, item_ids)
+
+    def take_out_of_list(self, list_id: int, item_ids: list[int]) -> int:
+        with self._lock, self._db:
+            self._known_list(list_id)
+            return self._db.execute(
+                "DELETE FROM list_items WHERE list_id=? AND item_id IN (SELECT value FROM json_each(?))", (list_id, json.dumps(item_ids))
+            ).rowcount
+
+    def lists_of(self, item_id: int) -> list[int]:
+        return [row["list_id"] for row in self._rows("SELECT list_id FROM list_items WHERE item_id=?", (item_id,))]
+
     def release_interrupted(self) -> None:
         """A download that was cut off, by a crash or a failed write, starts again."""
         self._write("UPDATE items SET status='queued' WHERE status='downloading'")
@@ -642,13 +725,15 @@ class Library:
         ).rowcount
 
     def version(self) -> str:
-        """Changes whenever an item is added, finished, filed or put in another place, or a name changes."""
+        """Changes whenever an item is added, finished, filed or put in another place, or a name or a list changes."""
         row = self._rows("SELECT COUNT(*) AS n, MAX(added_at) AS added, MAX(finished_at) AS finished, SUM(skipped) AS skipped FROM items")[0]
         filed = self._rows("SELECT COUNT(*) AS n FROM item_collections")[0]["n"]
         names = json.dumps([list(row.values()) for row in self._rows("SELECT name, label FROM collections ORDER BY id")]
                            + [list(row.values()) for row in self._rows("SELECT site, label FROM site_labels ORDER BY site")])
         order = zlib.crc32(repr([row["id"] for row in self._rows(f"SELECT id FROM items ORDER BY {SAVED}, id")]).encode())
-        return f"{row['n']}:{row['added']}:{row['finished']}:{row['skipped']}:{filed}:{order}:{names}"
+        lists = zlib.crc32(repr([tuple(row.values()) for row in self._rows(
+            "SELECT lists.id, name, item_id FROM lists LEFT JOIN list_items ON list_id=lists.id ORDER BY lists.id, item_id")]).encode())
+        return f"{row['n']}:{row['added']}:{row['finished']}:{row['skipped']}:{filed}:{order}:{lists}:{names}"
 
     def copy_to(self, path: Path) -> None:
         """A copy of the items only: no settings, no paired browsers and nothing about agents."""
@@ -672,8 +757,8 @@ class Library:
         return rows[0] if rows else None
 
     def items(self, status: str, *, search: str = "", collection: int | None = None, group: str = "", kind: str = "",
-              ids: list[int] | None = None) -> list[dict]:
-        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator. kind: videos, pictures or "" for both. ids: only these."""
+              ids: list[int] | None = None, in_list: int = 0) -> list[dict]:
+        """Items in one state: saved videos by when they were saved, newest first; failed ones by when they failed; else in the order of the queue. Every word of the search must be in the title or creator. kind: videos, pictures or "" for both. ids: only these. in_list: one of the user's lists, 0 for any."""
         sql, args = ("SELECT * FROM items WHERE skipped", []) if status == "skipped" else ("SELECT * FROM items WHERE status=? AND NOT skipped", [status])
         for word in plain(search).split():
             sql += " AND instr(plain(title || ' ' || creator), ?) > 0"
@@ -686,6 +771,9 @@ class Library:
         if group:
             sql += f" AND {SITE_OF}=?"
             args.append(group)
+        if in_list:
+            sql += " AND id IN (SELECT item_id FROM list_items WHERE list_id=?)"
+            args.append(in_list)
         if ids is not None:
             sql += " AND id IN (SELECT value FROM json_each(?))"
             args.append(json.dumps(ids))

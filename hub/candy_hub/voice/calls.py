@@ -26,7 +26,7 @@ SETTING = "voice"
 KEEP = 300  # seconds the models stay after a conversation; they take about a gigabyte
 SAMPLE = "Hi. This is how I sound. Shall we look through your videos?"
 FAILED = "The voice conversation could not be started. The details are in the log."
-NOT_READY = "Turn on the chat with Claude first."
+NOT_READY = "Turn on the chat first."
 NOT_INSTALLED = "The voice conversation is not installed yet. You find it in Settings."
 
 

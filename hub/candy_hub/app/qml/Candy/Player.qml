@@ -47,6 +47,7 @@ Item {
         media.stop()
         media.source = ""            // lets go of the file
         visible = false
+        rest.stop()
         closed(itemId)
     }
     function step(by) {
@@ -72,7 +73,7 @@ Item {
         media.position = Math.min(media.duration, Math.max(0, media.position + seconds * 1000)); wake()
     }
     function louder(by) { muted = false; volume = Math.min(1, Math.max(0, volume + by)); wake() }
-    function wake() { awake = true; rest.restart() }
+    function wake() { awake = true; if (visible) rest.restart() }
 
     Keys.onPressed: (event) => {
         const doThis = {
@@ -91,7 +92,8 @@ Item {
     }
 
     NumberAnimation { id: opening; target: player; property: "opacity"; from: 0; to: 1; duration: Theme.slow }
-    Timer { id: rest; interval: 2600; onTriggered: (player.playing || player.still) && !bar.held && !player.info ? player.awake = false : restart() }
+    // Only while the player is open, and without a call in it: Qt crashed in such a call after ten hours of this timer.
+    Timer { id: rest; interval: 2600; repeat: true; onTriggered: if ((player.playing || player.still) && !bar.held && !player.info) { player.awake = false; running = false } }
     onPlayingChanged: wake()
     onInfoChanged: wake()
 

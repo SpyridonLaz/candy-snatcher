@@ -34,7 +34,7 @@ class VideoList(QAbstractListModel):
         self._library = library
         self._background = background
         self._status = status
-        self._wanted = {"search": "", "kind": "", "sort": "newest", "group": "", "ids": None}
+        self._wanted = {"search": "", "kind": "", "sort": "newest", "group": "", "ids": None, "in_list": 0}
         self._rows: list[dict] = []
         self._waiting: list[dict] | None = None  # a newer list, not shown yet
         self._question = 0  # so a slow answer can't replace a later one
@@ -68,9 +68,11 @@ class VideoList(QAbstractListModel):
     @Slot(str, str, str)
     @Slot(str, str, str, str)
     @Slot(str, str, str, str, "QVariantList")
-    def show(self, search: str, kind: str, sort: str, group: str = "", ids: list | None = None) -> None:
-        """Another search, kind (videos, pictures or ""), order or site ("": all). ids: only these, when there are any."""
-        wanted = {"search": search, "kind": kind, "sort": sort if sort in SORTS else "newest", "group": group, "ids": [int(one) for one in ids] if ids else None}
+    @Slot(str, str, str, str, "QVariantList", int)
+    def show(self, search: str, kind: str, sort: str, group: str = "", ids: list | None = None, in_list: int = 0) -> None:
+        """Another search, kind (videos, pictures or ""), order or site ("": all). ids: only these, when there are any. in_list: one of the user's lists."""
+        wanted = {"search": search, "kind": kind, "sort": sort if sort in SORTS else "newest", "group": group, "ids": [int(one) for one in ids] if ids else None,
+                  "in_list": in_list}
         if wanted != self._wanted or not self._loaded:
             self._wanted = wanted
             self._ask(at_once=True)
@@ -114,7 +116,7 @@ class VideoList(QAbstractListModel):
         question, wanted = self._question, dict(self._wanted)
 
         def work() -> list[dict]:
-            rows = self._library.items(self._status, search=wanted["search"], kind=wanted["kind"], group=wanted["group"], ids=wanted["ids"])
+            rows = self._library.items(self._status, search=wanted["search"], kind=wanted["kind"], group=wanted["group"], ids=wanted["ids"], in_list=wanted["in_list"])
             pictures = self._library.picture_files()
             return [entry(row, pictures.get(row["id"], [])) for row in SORTS[wanted["sort"]](rows)]
 

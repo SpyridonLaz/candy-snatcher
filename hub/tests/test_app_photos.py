@@ -1,7 +1,7 @@
 """Posts with pictures in the window: the small picture, the tiles, the player and the Save pictures button."""
 
 import pytest
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QPoint, Qt, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
@@ -198,4 +198,83 @@ def test_the_player_info_says_when_pictures_are_missing(qapp, window, warnings, 
     settle(qapp)
     notes = [fact for fact in items(player, "Fact") if fact.property("name") == "Note" and fact.isVisible()]
     assert [fact.property("value") for fact in notes] == ([note] if note else [])
+    assert warnings == []
+
+
+# the controls of the player
+def controls_timer(player):
+    [found] = [c for c in player.children() if "Timer" in c.metaObject().className() and c.property("interval") == 2600]
+    return found
+
+
+@pytest.mark.parametrize("how", ["the player", "hide", "close"])
+def test_the_controls_timer_does_not_run_once_the_player_is_closed(qapp, window, warnings, posts, how):
+    desktop = window()
+    ready(qapp, desktop)
+    player = open_player(qapp, desktop, posts[0])
+    rest = controls_timer(player)
+    assert rest.property("running")
+    run(player, "hide()") if how == "the player" else getattr(desktop.window, how)()
+    pump(qapp, lambda: not player.property("visible"))
+    settle(qapp, 0.2)  # the video reports that it stopped
+    assert not rest.property("running")
+    for script in ("playingChanged()", "info = true", "wake()"):
+        run(player, script)
+        assert not rest.property("running"), script
+    assert warnings == []
+
+
+@pytest.mark.parametrize("number", [0, 2], ids=["video", "pictures"])
+def test_the_controls_hide_by_themselves_and_come_back(qapp, window, warnings, posts, clip, number):
+    if number == 0 and not clip:
+        pytest.skip("no ffmpeg, so there is no video to play")
+    desktop = window()
+    ready(qapp, desktop)
+    player = one(desktop, "Player")
+    rest = controls_timer(player)
+    rest.setProperty("interval", 100)
+    run(player, f"show({posts[number]})")
+
+    def awake():
+        return player.property("awake")
+
+    def tick():
+        """The timer's turn, made by hand: nothing can wake the controls again between it and the look."""
+        player.setProperty("awake", True)
+        rest.metaObject().invokeMethod(rest, "triggered")
+        return awake()
+
+    def stay():
+        settle(qapp, 0.5)  # five times the interval
+        return awake() and rest.property("running") and tick()
+
+    pump(qapp, lambda: not awake())
+    assert not rest.property("running")
+
+    QTest.keyClick(desktop.window, Qt.Key.Key_M)
+    assert awake()
+    pump(qapp, lambda: not awake())
+
+    middle = desktop.window.contentItem().boundingRect().center().toPoint()
+    for x in (0, 30):
+        QTest.mouseMove(desktop.window, middle + QPoint(x, 0))
+    pump(qapp, awake, seconds=1)
+    pump(qapp, lambda: not awake())
+
+    QTest.keyClick(desktop.window, Qt.Key.Key_I)
+    assert stay()
+    QTest.keyClick(desktop.window, Qt.Key.Key_I)
+    pump(qapp, lambda: not awake())
+
+    if number == 0:
+        [speed] = [b for b in items(player, "IconButton") if b.property("text").startswith("Speed")]
+        run(player, "wake()")
+        run(speed, "clicked()")  # its menu holds the bar
+        assert stay()
+        [menu] = [c for c in speed.children() if "Menu" in c.metaObject().className()]
+        menu.metaObject().invokeMethod(menu, "close")
+        pump(qapp, lambda: not awake())
+
+        run(player, "toggle()")  # paused
+        assert not player.property("playing") and stay()
     assert warnings == []

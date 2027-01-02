@@ -17,6 +17,8 @@ NowSaving 1.0 NowSaving.qml
 VideoMenu 1.0 VideoMenu.qml
 Choice 1.0 Choice.qml
 Empty 1.0 Empty.qml
+Field 1.0 Field.qml
+ListBox 1.0 ListBox.qml
 IconButton 1.0 IconButton.qml
 Label 1.0 Label.qml
 CandyMenu 1.0 CandyMenu.qml

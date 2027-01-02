@@ -31,7 +31,7 @@ Item {
             font.pixelSize: message.who === "did" ? Theme.small : Theme.normal
             color: message.who === "problem" ? Theme.bad : message.who === "did" ? Theme.soft : Theme.text
             selectionColor: Theme.main; selectedTextColor: Theme.mainInk
-            Accessible.name: `${({ you: "You", agent: "Claude", did: "Done", problem: "Problem" })[message.who]}: ${message.words}`
+            Accessible.name: `${({ you: "You", agent: chat.state.name, did: "Done", problem: "Problem" })[message.who]}: ${message.words}`
         }
         Repeater {
             model: message.items.length

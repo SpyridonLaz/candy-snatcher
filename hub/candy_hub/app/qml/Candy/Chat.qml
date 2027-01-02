@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 
-// The chat beside the library. Claude answers here and shows what it finds in the window.
+// The chat beside the library. An agent, Claude or Gemini, answers here and shows what it finds in the window.
 Rectangle {
     id: panel
     readonly property var now: chat.state
@@ -13,6 +13,20 @@ Rectangle {
     signal closed()
     signal itemWanted(int itemId)
     signal voiceSetupWanted()
+    // before an agent is turned on: how it works, where the words go, and how to get it
+    readonly property var about: ({
+        claude: {
+            how: "It uses Claude Code on this PC, the way you are signed in there: on a Claude plan it counts toward your plan.",
+            goes: "What you write goes to Anthropic, with your account and its email address, and may be kept and reviewed there.",
+            page: "https://code.claude.com/docs/en/setup"
+        },
+        gemini: {
+            how: "It uses Antigravity (agy) on this PC, the way you are signed in there, and counts toward your Google plan.",
+            goes: "What you write goes to Google, with your account. People at Google may read it, and it may be used to improve Google's products.",
+            off: " To turn that use off, type agy in a terminal, then /config, and switch off Enable Telemetry.",
+            page: "https://antigravity.google/docs/install/?tab=cli"
+        }
+    })[now.agent]
     readonly property bool speaking: voice.state.phase === "speaking"
     function talk() {
         if (voice.state.on) voice.stop()
@@ -43,7 +57,39 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: Theme.xl; leftMargin: Theme.l; rightMargin: Theme.s }
         height: Theme.control
         spacing: Theme.xs
-        Text { text: "CLAUDE"; Accessible.name: "Claude"; font: Theme.display(Theme.large); color: Theme.text; Layout.fillWidth: true }
+        T.AbstractButton {
+            id: picker
+            implicitHeight: Theme.control
+            implicitWidth: contentItem.implicitWidth + 2 * Theme.s
+            Layout.leftMargin: -Theme.s
+            hoverEnabled: true
+            focusPolicy: Qt.TabFocus
+            Accessible.name: `Talking to ${panel.now.name}. Choose another agent`
+            onClicked: agents.open()
+            contentItem: Row {
+                leftPadding: Theme.s
+                spacing: Theme.s
+                Text { text: Theme.caps(panel.now.name); font: Theme.display(Theme.large); color: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "\ue70d"; font.family: Theme.icons; font.pixelSize: 12; color: picker.hovered ? Theme.text : Theme.soft; anchors.verticalCenter: parent.verticalCenter }
+            }
+            background: Rectangle { radius: Theme.round; color: picker.hovered ? Theme.hover : "transparent"; border.width: picker.visualFocus ? 2 : 0; border.color: Theme.mainLine }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            Tip { visible: picker.hovered && !agents.visible; text: "Talk to another agent. This starts a new chat." }
+            CandyMenu {
+                id: agents
+                y: parent.height + Theme.xs
+                Repeater {
+                    model: panel.now.agents
+                    Choice {
+                        required property var modelData
+                        text: modelData.on ? modelData.name : `${modelData.name}, not turned on`
+                        checkable: true; checked: modelData.key === panel.now.agent
+                        onTriggered: { chat.choose(modelData.key); panel.focusField() }
+                    }
+                }
+            }
+        }
+        Item { Layout.fillWidth: true }
         IconButton { visible: chat.count > 0; glyph: "\ue710"; text: "New chat"; onClicked: { chat.fresh(); panel.focusField() } }
         IconButton { glyph: "\ue711"; text: "Close the chat"; keys: "Ctrl+J"; onClicked: panel.close() }
     }
@@ -56,24 +102,24 @@ Rectangle {
         Label {
             Layout.fillWidth: true
             visible: !panel.now.installed
-            text: "Claude Code is not on this PC. Install it, sign in there with your Claude account, and try again."
+            text: `${panel.now.program} is not on this PC. Install it, sign in there, and try again.`
         }
-        Press { visible: !panel.now.installed; text: "How to install it"; onClicked: hub.openLink("https://code.claude.com/docs/en/setup") }
+        Press { visible: !panel.now.installed; text: "How to install it"; onClicked: hub.openLink(panel.about.page) }
         Press { visible: !panel.now.installed; text: "Try again"; quiet: true; onClicked: chat.opened() }
-        Label { Layout.fillWidth: true; visible: panel.now.installed; strong: true; text: "Talk to Claude about your library" }
+        Label { Layout.fillWidth: true; visible: panel.now.installed; strong: true; text: `Talk to ${panel.now.name} about your library` }
         Label {
             Layout.fillWidth: true
             visible: panel.now.installed
-            text: "It finds and shows videos, looks after your downloads, and tells you why something failed. It uses Claude Code on this PC, the way you are signed in there: on a Claude plan it counts toward your plan."
+            text: `It finds and shows videos, puts them in lists, looks after your downloads, and tells you why something failed. ${panel.about.how}`
         }
         Label {
             Layout.fillWidth: true
             visible: panel.now.installed
             soft: true
-            text: "What you write goes to Anthropic, with your account and its email address, and may be kept and reviewed there. So do the titles, creators, sites, dates and download problems Claude looks up, and a page's link when it needs one. "
+            text: `${panel.about.goes} The same holds for the titles, creators, sites, dates, lists and download problems ${panel.now.name} looks up, and a page's link when it needs one.${panel.about.off ?? ""} `
                 + "Your videos, pictures, logins and folders never do.\n\nSkipping, adding links you did not type, and more than 10 changes an hour wait for your Allow."
         }
-        Press { visible: panel.now.installed; text: "Turn on"; main: true; onClicked: chat.turnOn() }
+        Press { visible: panel.now.installed; text: "Turn on"; main: true; onClicked: chat.turnOn(panel.now.agent) }
     }
 
     ListView {
@@ -96,7 +142,7 @@ Rectangle {
         footer: Item {
             width: list.width
             height: working.visible ? working.height + Theme.m : 0
-            Label { id: working; visible: panel.now.busy && !panel.now.writing; text: "Claude is working…"; soft: true }
+            Label { id: working; visible: panel.now.busy && !panel.now.writing; text: `${panel.now.name} is working…`; soft: true }
         }
     }
     ColumnLayout {
@@ -144,7 +190,7 @@ Rectangle {
                     font.family: Theme.body; font.pixelSize: Theme.normal
                     color: Theme.text
                     selectionColor: Theme.main; selectedTextColor: Theme.mainInk
-                    Accessible.name: "Message to Claude"
+                    Accessible.name: `Message to ${panel.now.name}`
                     onCursorRectangleChanged: {
                         const r = cursorRectangle
                         if (r.y < page.contentY) page.contentY = Math.max(0, r.y - topPadding)
@@ -161,14 +207,14 @@ Rectangle {
                     }
                 }
             }
-            Label { x: Theme.m; y: 8; visible: !field.text && !field.preeditText; text: "Ask Claude"; soft: true }
+            Label { x: Theme.m; y: 8; visible: !field.text && !field.preeditText; text: `Ask ${panel.now.name}`; soft: true }
             IconButton {
                 id: speak
                 anchors { right: act.left; bottom: parent.bottom; bottomMargin: 3 }
                 side: Theme.control - 6
                 visible: !voice.state.on
                 glyph: "\ue720"
-                text: voice.files.found ? "Talk with Claude" : "Talk with Claude: set it up first"
+                text: voice.files.found ? `Talk with ${panel.now.name}` : `Talk with ${panel.now.name}: set it up first`
                 keys: "Ctrl+M"
                 onClicked: panel.talk()
             }

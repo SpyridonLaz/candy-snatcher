@@ -11,6 +11,7 @@ Window {
     property string place: "library"   // library, downloads or settings
     property string kind: ""           // videos, pictures or both
     property string site: ""           // all videos of one site
+    property int listId: 0               // one of the user's lists
     property int before: Window.Windowed
 
     readonly property bool roomy: width >= 1160     // the library fits beside the chat; else the chat lies over it
@@ -22,16 +23,17 @@ Window {
         else showNormal()
     }
     property int wantedVideo: 0         // an agent asked for it; it plays as soon as the list has it
-    function go(where, which, group) {
+    function go(where, which, group, own) {
         wantedVideo = 0
         library.pick([], "")
+        listId = own || 0
         site = group || ""
         kind = which || ""
         place = where
         if (where === "library") library.focusGrid()
     }
 
-    // Claude may open something while the user types the next message: the words keep going to the chat.
+    // The agent may open something while the user types the next message: the words keep going to the chat.
     function keepTyping(work) { const typing = talk.typing; work(); if (typing) talk.focusField() }
     function toggleChat() {
         if (!chat.state.offered) return
@@ -42,7 +44,7 @@ Window {
 
     function present(view) {
         player.hide()
-        go("library", view.kind, view.site)
+        go("library", view.kind, view.site, view.list)
         library.pick(view.ids, view.heading)
         library.search(view.words)
         videos.refresh(true)         // with what was saved since
@@ -88,8 +90,9 @@ Window {
         place: window.place
         kind: window.kind
         site: window.site
+        listId: window.listId
         talking: talk.visible
-        onChosen: (where, which, group) => window.go(where, which, group)
+        onChosen: (where, which, group, own) => window.go(where, which, group, own)
         onChatWanted: talk.visible ? talk.close() : talk.open()
     }
     Item {
@@ -101,6 +104,7 @@ Window {
             visible: window.place === "library"
             kind: window.kind
             site: window.site
+            listId: window.listId
             quiet: player.visible
             onOpened: (itemId) => player.show(itemId)
             onNeedsFolder: window.go("settings")
@@ -140,6 +144,8 @@ Window {
         width: 300
         anchors { top: parent.top; right: parent.right; margins: Theme.l }
     }
+    ListBox { id: filing }
+    Connections { target: lists; function onAsked(itemId, title) { filing.ask(itemId, title) } }
     Toast { id: toast }
 
     Connections {
@@ -161,7 +167,7 @@ Window {
             if (itemId && videos.indexOf(itemId) >= 0) { window.wantedVideo = 0; window.keepTyping(() => player.show(itemId)) }
         }
     }
-    Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.kind, window.site); library.focusSearch() } }
+    Shortcut { sequences: [StandardKey.Find]; enabled: !player.visible; onActivated: { window.go("library", window.kind, window.site, window.listId); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+J"; enabled: !window.full; onActivated: window.toggleChat() }
     Shortcut { sequence: "Ctrl+M"; autoRepeat: false; onActivated: window.toggleVoice() }
     Shortcut { sequence: "Ctrl+1"; enabled: !player.visible; onActivated: window.go("library") }

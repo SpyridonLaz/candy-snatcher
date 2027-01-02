@@ -6,8 +6,8 @@ Rectangle {
     property bool onVideo: false
     readonly property var now: voice.state
     readonly property string words: ({
-        starting: "Getting ready…", listening: "Listening", hearing: "Hearing you", thinking: "Claude is thinking",
-        speaking: "Claude is speaking", deaf: "Not listening while a video plays"
+        starting: "Getting ready…", listening: "Listening", hearing: "Hearing you", thinking: `${chat.state.name} is thinking`,
+        speaking: `${chat.state.name} is speaking`, deaf: "Not listening while a video plays"
     })[now.phase] ?? ""
     visible: now.on
     implicitHeight: inside.implicitHeight + 2 * Theme.xs

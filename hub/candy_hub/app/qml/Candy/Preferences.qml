@@ -116,10 +116,13 @@ Item {
                     + "Skipping, adding links, and more than 10 changes an hour wait for your Allow in this window."
                 Press { visible: !agents.adding; text: "Connect an agent"; onClicked: { page.agentHow = ""; agents.adding = true } }
                 below: [
-                    RowLayout {
-                        visible: chat.state.offered && chat.state.on
-                        Label { Layout.fillWidth: true; text: "Claude in this window (Ctrl+J), turned on" }
-                        Press { text: "Turn off"; quiet: true; onClicked: chat.turnOff() }
+                    Repeater {
+                        model: chat.state.offered ? chat.state.agents.filter((one) => one.on) : []
+                        RowLayout {
+                            required property var modelData
+                            Label { Layout.fillWidth: true; text: `${parent.modelData.name} in this window (Ctrl+J), turned on` }
+                            Press { text: "Turn off"; quiet: true; Accessible.name: `Turn off ${parent.modelData.name}`; onClicked: chat.turnOff(parent.modelData.key) }
+                        }
                     },
                     Flow {
                         visible: agents.adding
@@ -161,8 +164,8 @@ Item {
                 readonly property var one: voice.files
                 readonly property bool missing: one.checked && !one.found
                 visible: chat.state.offered
-                title: "Talk with Claude"
-                note: "A spoken conversation in the chat (Ctrl+M). Speak to interrupt. What you say is understood on this PC and goes to Claude as text; the sound is never saved or sent. "
+                title: "Talk aloud in the chat"
+                note: "A spoken conversation with the agent in the chat (Ctrl+M). Speak to interrupt. What you say is understood on this PC and goes to the agent as text; the sound is never saved or sent. "
                     + "The microphone is open only during a conversation, which ends by itself after two minutes of silence."
                 Press { visible: talking.missing && !talking.one.installing; text: talking.one.problem ? "Try again" : `Install (${Theme.megabytes(talking.one.size)})`; onClicked: voice.install() }
                 Press { visible: talking.one.installing && !talking.one.stopping; text: "Cancel"; quiet: true; onClicked: voice.cancel() }

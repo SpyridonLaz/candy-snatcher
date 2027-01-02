@@ -10,7 +10,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from .. import config, files
-from . import claude
+from . import claude, gemini
+from .program import Program
 from .tools import line, no_paths, plain_link
 
 if TYPE_CHECKING:
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-SETTING = "claude_chat"  # "1" once the user turned it on
+CHOSEN = "chat_agent"  # which agent the chat is with
 LONGEST = 10_000  # characters in one message
 MOST_ITEMS = 12  # buttons under one answer
 
@@ -31,7 +32,24 @@ SPOKEN = (
     "go by what they most likely meant, and ask when it matters."
 )
 WRITTEN = "The user types again and reads your answers."
-NOT_INSTALLED = "Claude Code is not on this PC. Install it and sign in, then try again."
+
+
+@dataclass(frozen=True)
+class Kind:
+    """An agent the chat can be with."""
+
+    name: str  # as the user calls it
+    program: str  # what has to be installed
+    find: Callable[[], str | None]
+    start: Callable[..., Program]
+    ended: str
+    room: int = 0  # the most bytes of items in one answer of our tools; 0: no limit
+
+
+KINDS = {
+    "claude": Kind("Claude", "Claude Code", claude.find, claude.Claude, claude.ENDED),
+    "gemini": Kind("Gemini", "Google's Antigravity (agy)", gemini.find, gemini.Gemini, gemini.ENDED, gemini.ROOM),
+}
 
 
 @dataclass(frozen=True)
@@ -42,28 +60,33 @@ class Message:
 
 
 def _shown(raw: str) -> str:
-    """Claude's words without the ids and the Markdown it sometimes writes anyway."""
+    """The agent's words without the ids and the Markdown it sometimes writes anyway."""
     return re.sub(r"\*\*|`", "", _HALF.sub("", _ITEM.sub("", raw))).strip()
 
 
 class Chat:
     """on_change may be called from any thread."""
 
-    def __init__(self, hub: Hub, start: Callable[..., claude.Claude] = claude.Claude, find: Callable[[], str | None] = claude.find):
+    def __init__(self, hub: Hub, start: Callable[..., Program] | None = None, find: Callable[[], str | None] | None = None):
+        """start and find: instead of the agent's own, for tests."""
         self._hub = hub
         self._start = start
         self._find = find
+        chosen = hub.library.get(CHOSEN)
+        self._key = chosen if chosen in KINDS else "claude"
         self._lock = threading.RLock()
         self._messages: list[Message] = []
         self._raw = ""  # of the answer that is being written
         self._place: int | None = None  # where it stands
-        self._engine: claude.Claude | None = None
+        self._engine: Program | None = None
+        self._ending: list[Program] = []  # ended, and maybe still clearing up
+        self._over = False  # the app ends
         self._who: dict | None = None
         self._busy = False
         self._stopped = False  # the user does not wait for this answer any more
-        self._asides: list[str] = []  # what the app tells Claude with the next message
+        self._asides: list[str] = []  # what the app tells the agent with the next message
         self._installed = True
-        self._spoken = self._told_spoken = False  # the user talks; and whether Claude knows
+        self._spoken = self._told_spoken = False  # the user talks; and whether the agent knows
         self.listener: Callable[..., None] | None = None  # the voice conversation; gets "sent", "words", "ended", "hush" and "new"
         self.on_change: Callable[[], None] = lambda: None
 
@@ -73,7 +96,13 @@ class Chat:
             return {
                 "offered": config.chat_offered(), "on": self._on(), "installed": self._installed, "busy": self._busy,
                 "writing": self._place is not None,
+                "agent": self._key, "name": self._kind.name, "program": self._kind.program,
+                "agents": [{"key": key, "name": kind.name, "on": self._on(key)} for key, kind in KINDS.items()],
             }
+
+    @property
+    def _kind(self) -> Kind:
+        return KINDS[self._key]
 
     def messages(self) -> list[Message]:
         with self._lock:
@@ -81,27 +110,54 @@ class Chat:
                 self._messages[self._place] = replace(self._messages[self._place], text=_shown(self._raw))
             return list(self._messages)
 
-    def _on(self) -> bool:
-        return config.chat_offered() and self._hub.library.get(SETTING) == "1"
+    def _on(self, key: str = "") -> bool:
+        """Each agent is turned on apart: what is said goes to another company."""
+        return config.chat_offered() and self._hub.library.get(f"{key or self._key}_chat") == "1"
 
-    def turn_on(self) -> None:
-        self._hub.library.set(SETTING, "1")
+    def turn_on(self, key: str = "") -> None:
+        """key: the one whose terms the user saw. When the chat is with another one by now, nothing happens."""
+        with self._lock:
+            if key and key != self._key:
+                return
+            self._hub.library.set(f"{self._key}_chat", "1")
         self.warm()
 
-    def turn_off(self) -> None:
-        self._hub.library.set(SETTING, "0")
-        self.new()
+    def turn_off(self, key: str = "") -> None:
+        key = key or self._key
+        self._hub.library.set(f"{key}_chat", "0")
+        if key == self._key:
+            self.new()
+        else:
+            self.on_change()
+
+    def choose(self, key: str) -> None:
+        """The chat is with another agent from now on. It begins anew: this one was told nothing."""
+        with self._lock:
+            if key == self._key or key not in KINDS:
+                return
+            self._end()
+            self._messages = []
+            self._key = key
+            self._hub.library.set(CHOSEN, key)
+            self._tell("new")
+        self.warm()
+
+    def _look(self) -> str | None:
+        """Where the program is."""
+        found = (self._find if self._find is not None else self._kind.find)()
+        self._installed = found is not None
+        return found
 
     def warm(self) -> None:
         """The user opened the chat: look for the program, and start it, so the first answer comes sooner."""
         with self._lock:
-            self._installed = self._find() is not None
-            if self._installed and self._on() and self._engine is None:
+            self._look()
+            if not self._over and self._installed and self._on() and self._engine is None:
                 self._begin()
         self.on_change()
 
     def speak(self, on: bool) -> None:
-        """The user talks instead of typing. Claude hears about it with the next message."""
+        """The user talks instead of typing. The agent hears about it with the next message."""
         with self._lock:
             self._spoken = on
 
@@ -110,23 +166,24 @@ class Chat:
             listener(what, *args)
 
     def send(self, text: str, *, spoken: bool = False, note: str = "") -> None:
-        """note: something about the user that only Claude gets. Raises ValueError with a reason for the user."""
+        """note: something about the user that only the agent gets. Raises ValueError with a reason for the user."""
         text = files.clean_text(text).strip()
         if not text:
             return
         if len(text) > LONGEST:
             raise ValueError("That is too long for one message.")
         with self._lock:
-            if not self._on():
+            if self._over or not self._on():
                 raise ValueError("The chat is turned off.")
             if self._busy:
-                raise ValueError("Claude is still answering.")
+                raise ValueError(f"{self._kind.name} is still answering.")
             again = self._engine is None and any(one.who == "agent" for one in self._messages)
             if again:
-                self._add("did", "Claude was started again. It does not know what was said above.")
+                self._add("did", f"{self._kind.name} was started again. It does not know what was said above.")
             self._add("you", text)
             if self._engine is None and not self._begin():
-                problem = NOT_INSTALLED if not self._installed else "Claude Code could not be started. The details are in the log."
+                what = self._kind.program
+                problem = f"{what} could not be started. The details are in the log." if self._installed else f"{what} is not on this PC. Install it and sign in, then try again."
                 self._add("problem", problem)
                 self._tell("sent")
                 self._tell("ended", problem)
@@ -160,23 +217,27 @@ class Chat:
     def close(self) -> None:
         """The app ends."""
         with self._lock:
+            self._over = True
             self._end()
+            ending = self._ending
+        for engine in ending:
+            engine.gone()
 
     # the program
     def _begin(self) -> bool:
-        program = self._find()
-        self._installed = program is not None
-        if program is None:
+        path = self._look()
+        if path is None:
             return False
-        key, who = self._hub.access.lend("Claude")
+        key, who = self._hub.access.lend(self._kind.name)
+        who["room"] = self._kind.room
         self._hub.agents.listeners[who["id"]] = lambda *args: self._from(who, self._did, *args)
         try:
-            self._engine = self._start(
-                program, key, lambda words, new: self._from(who, self._wrote, words, new), lambda problem: self._from(who, self._ended, problem),
+            self._engine = (self._start if self._start is not None else self._kind.start)(
+                path, key, lambda words, new: self._from(who, self._wrote, words, new), lambda problem: self._from(who, self._ended, problem),
                 lambda problem: self._from(who, self._gone, problem),
             )
         except Exception:
-            log.exception("Claude Code could not be started")
+            log.exception("%s could not be started", self._kind.program)
             self._leave(who)
             return False
         self._who = who
@@ -193,6 +254,7 @@ class Chat:
             self._leave(who)
         if engine:
             engine.close()
+            self._ending = [*self._ending[-4:], engine]
 
     def _from(self, who: dict, what: Callable, *args) -> None:
         """Something the program said. One that was ended already has no say any more."""
@@ -234,7 +296,7 @@ class Chat:
 
     def _gone(self, problem: str) -> None:
         if self._busy and not self._stopped and not problem:  # it ended just as the message went out
-            problem = claude.ENDED
+            problem = self._kind.ended
         self._ended(problem)
         self._end()
 

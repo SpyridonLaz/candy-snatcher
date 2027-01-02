@@ -299,7 +299,7 @@ def test_turning_it_off_in_the_settings_ends_the_program(qapp, start, engines, w
     run(one(desktop, "Sidebar"), "window.go('settings')")
     settle(qapp)
     assert any("Claude in this window" in text for text in words(one(desktop, "Preferences")))
-    run(one(desktop, "Preferences"), "chat.turnOff()")
+    run(one(desktop, "Preferences"), "chat.turnOff('claude')")
     pump(qapp, lambda: engines[0].closed and not desktop.chat.state["on"])
     settle(qapp)
     assert buttons(panel(desktop), "Turn on") and desktop.hub.library.get("claude_chat") == "0"
@@ -737,3 +737,123 @@ def test_in_full_screen_the_card_leaves_the_hidden_chat(qapp, start, engines, fi
     run(one(desktop, "Sidebar"), "window.setFull(false)")
     settle(qapp, 0.5)
     assert card.width() < 400 and warnings == []
+
+
+# Gemini beside Claude
+def named(root, name):
+    """The button with this accessible name."""
+    [found] = [item for item in walk(root) if item.metaObject().className().startswith(("Press", "IconButton", "T.AbstractButton", "QQuickAbstractButton", "Chat", "AbstractButton"))
+               and item.isVisible() and run(item, "Accessible.name") == name]
+    return found
+
+
+def choices(desktop):
+    return [item for item in items(desktop.window.contentItem(), "Choice") if item.isVisible()]
+
+
+def pick(qapp, desktop, text):
+    """The name at the top of the chat, and one line of its menu."""
+    name = desktop.chat.state["name"]
+    click(qapp, desktop, named(panel(desktop), f"Talking to {name}. Choose another agent"))
+    pump(qapp, lambda: choices(desktop))
+    settle(qapp)
+    [line] = [item for item in choices(desktop) if item.property("text") == text]
+    click(qapp, desktop, line)
+
+
+def to_gemini(qapp, desktop):
+    pick(qapp, desktop, "Gemini, not turned on")
+    pump(qapp, lambda: desktop.chat.state["agent"] == "gemini")
+    settle(qapp)
+
+
+def test_the_name_at_the_top_offers_both_agents_and_says_which_is_not_on(qapp, start, engines, warnings):
+    desktop = start()
+    open_chat(qapp, desktop)
+    click(qapp, desktop, named(panel(desktop), "Talking to Claude. Choose another agent"))
+    pump(qapp, lambda: choices(desktop))
+    assert [(item.property("text"), item.property("checked")) for item in choices(desktop)] == [
+        ("Claude", True), ("Gemini, not turned on", False)]
+    assert warnings == []
+
+
+def test_choosing_gemini_asks_for_its_own_consent_and_starts_nothing(qapp, start, engines, warnings):
+    desktop = start()
+    open_chat(qapp, desktop)
+    send(qapp, desktop, engines, "for Claude")
+    claude(qapp, engines[0], ends)
+    to_gemini(qapp, desktop)
+    pump(qapp, lambda: engines[0].closed and desktop.chat.count == 0)
+    settle(qapp)
+    shown = words(panel(desktop))
+    assert "Talk to Gemini about your library" in shown and buttons(panel(desktop), "Turn on")
+    assert any("goes to Google" in text and "switch off Enable Telemetry" in text for text in shown)
+    assert any("Antigravity (agy)" in text and "Google plan" in text for text in shown)
+    assert not any("Anthropic" in text or "Claude Code" in text for text in shown)
+    assert not field(desktop).isVisible() and len(engines) == 1 and desktop.hub.library.get("gemini_chat") != "1"
+    assert warnings == []
+
+
+def test_turned_on_gemini_is_the_name_everywhere_in_the_chat(qapp, start, engines, warnings):
+    desktop = start()
+    open_chat(qapp, desktop)
+    to_gemini(qapp, desktop)
+    click(qapp, desktop, buttons(panel(desktop), "Turn on")[0])
+    pump(qapp, lambda: field(desktop).isVisible() and len(engines) == 2)
+    assert desktop.hub.library.get("gemini_chat") == "1" and desktop.hub.library.get("claude_chat") == "1"
+    assert buttons(one(desktop, "Sidebar"), "Ask Gemini") and not buttons(one(desktop, "Sidebar"), "Ask Claude")
+    assert "Ask Gemini" in words(panel(desktop)) and run(field(desktop), "Accessible.name") == "Message to Gemini"
+    send(qapp, desktop, engines, "Hello")
+    assert "Gemini is working…" in words(panel(desktop))
+    claude(qapp, engines[1], says("Hi"))
+    edits = [item for item in walk(panel(desktop)) if "TextEdit" in item.metaObject().className()]
+    assert sorted(run(item, "Accessible.name") for item in edits) == ["Gemini: Hi", "You: Hello"]
+    assert warnings == []
+
+
+def test_choosing_the_other_agent_again_goes_back_without_asking(qapp, start, engines, warnings):
+    desktop = start()
+    open_chat(qapp, desktop)
+    to_gemini(qapp, desktop)
+    pick(qapp, desktop, "Claude")
+    pump(qapp, lambda: desktop.chat.state["agent"] == "claude" and field(desktop).isVisible())
+    pump(qapp, lambda: field(desktop).property("activeFocus"))
+    assert not buttons(panel(desktop), "Turn on") and warnings == []
+
+
+def test_without_antigravity_the_chat_says_how_to_get_it(qapp, start, engines, library, warnings):
+    library.set("chat_agent", "gemini")
+    desktop = start(installed=False)
+    open_chat(qapp, desktop)
+    pump(qapp, lambda: buttons(panel(desktop), "How to install it"))
+    assert "Google's Antigravity (agy) is not on this PC. Install it, sign in there, and try again." in words(panel(desktop))
+    assert not buttons(panel(desktop), "Turn on") and engines == [] and warnings == []
+
+
+@pytest.mark.parametrize("key_, name, other", [("gemini", "Gemini", "claude"), ("claude", "Claude", "gemini")])
+def test_the_settings_turn_each_agent_off_apart(qapp, start, engines, library, key_, name, other, warnings):
+    library.set("gemini_chat", "1")
+    desktop = start()
+    open_chat(qapp, desktop)
+    run(one(desktop, "Sidebar"), "window.go('settings')")
+    settle(qapp)
+    settings = one(desktop, "Preferences")
+    for each in ("Claude", "Gemini"):
+        assert f"{each} in this window (Ctrl+J), turned on" in words(settings)
+    off = named(settings, f"Turn off {name}")
+    run(off, "clicked()")
+    pump(qapp, lambda: desktop.hub.library.get(f"{key_}_chat") == "0")
+    pump(qapp, lambda: f"{name} in this window (Ctrl+J), turned on" not in words(settings))
+    assert desktop.hub.library.get(f"{other}_chat") == "1"
+    assert any("in this window (Ctrl+J), turned on" in text for text in words(settings))
+    assert engines[0].closed is (key_ == "claude") and warnings == []
+
+
+def test_a_turn_on_for_claude_that_comes_late_does_not_turn_on_gemini(qapp, start, engines, warnings):
+    desktop = start()
+    open_chat(qapp, desktop)
+    to_gemini(qapp, desktop)
+    desktop.chat.turnOn("claude")  # the click under Claude's terms, arriving after the choice
+    settle(qapp, 1)
+    assert desktop.hub.library.get("gemini_chat") != "1" and buttons(panel(desktop), "Turn on")
+    assert len(engines) == 1 and warnings == []

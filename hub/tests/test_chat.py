@@ -55,7 +55,11 @@ def answer(engine, *words):
 # off until turned on
 def test_the_chat_is_off_until_the_user_turns_it_on(hub, engines):
     chat = Chat(hub, start=engines, find=lambda: "claude")
-    assert chat.state() == {"offered": True, "on": False, "installed": True, "busy": False, "writing": False}
+    assert chat.state() == {
+        "offered": True, "on": False, "installed": True, "busy": False, "writing": False,
+        "agent": "claude", "name": "Claude", "program": "Claude Code",
+        "agents": [{"key": "claude", "name": "Claude", "on": False}, {"key": "gemini", "name": "Gemini", "on": False}],
+    }
     chat.warm()
     with pytest.raises(ValueError, match="turned off"):
         chat.send("hello")
@@ -96,7 +100,7 @@ def test_a_new_chat_ends_the_program_its_key_and_its_questions(hub, engines, cha
 
 def test_closing_the_app_ends_the_program_and_its_key(hub, engines, chat):
     chat.close()
-    assert engines[0].closed and who(hub, engines[0]) is None and hub.agents.listeners == {}
+    assert engines[0].closed and engines[0].waited and who(hub, engines[0]) is None and hub.agents.listeners == {}
 
 
 def test_source_runs_offer_the_chat(monkeypatch):
@@ -200,7 +204,7 @@ def test_a_missing_claude_code_is_said_and_leaves_no_key(hub, engines):
     chat.turn_on()
     assert chat.state()["installed"] is False
     chat.send("hello")
-    assert said(chat) == [("you", "hello"), ("problem", module.NOT_INSTALLED)]
+    assert said(chat) == [("you", "hello"), ("problem", "Claude Code is not on this PC. Install it and sign in, then try again.")]
     assert not chat.state()["busy"] and engines == [] and hub.access._guests == {}
 
 

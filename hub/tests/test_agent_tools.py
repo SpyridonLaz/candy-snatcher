@@ -136,12 +136,12 @@ def test_no_answer_holds_a_path_cookie_token_media_address_or_the_archive(agents
 def test_show_picks_only_saved_items(agents, library, saved, window):
     waiting = failed(library, 40000)
     assert agents.show(ONE, [saved[0], waiting, 999, saved[0]], "", "", "all", "Cooking\nnow") == {"shown": 1}
-    assert window.presented == [{"ids": [saved[0]], "words": "", "site": "", "kind": "", "heading": "Cooking now"}]
+    assert window.presented == [{"ids": [saved[0]], "words": "", "site": "", "kind": "", "heading": "Cooking now", "list": 0}]
 
 
 def test_show_by_words_leaves_the_ids_empty(agents, saved, window):
     assert agents.show(ONE, [], "ann", "", "videos", "") == {"shown": 2}
-    assert window.presented == [{"ids": [], "words": "ann", "site": "", "kind": "videos", "heading": ""}]
+    assert window.presented == [{"ids": [], "words": "ann", "site": "", "kind": "videos", "heading": "", "list": 0}]
 
 
 @pytest.mark.parametrize("ids, words", [([999], ""), ([0], ""), ([], "nothing")])

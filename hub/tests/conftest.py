@@ -162,3 +162,33 @@ def pump(app, until, seconds=10):
         if time.monotonic() > end:
             raise AssertionError("the window did not get there in time")
         time.sleep(0.005)
+
+
+def _is_standin(path) -> bool:
+    """A stand-in lies in the folder where it writes its notes. The variable alone says nothing about the program that is started."""
+    notes = os.environ.get("CANDY_STANDIN")
+    return bool(notes) and os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.abspath(notes))
+
+
+def guard_agents(monkeypatch):
+    """The body of no_real_agent, apart so that a test can see that it catches."""
+    from candy_hub.agent import program
+
+    real, caught = program.subprocess.Popen, []
+
+    def start(command, *args, **more):
+        name = os.path.splitext(os.path.basename(str(command[0])))[0].lower()
+        if name in ("claude", "agy") and not _is_standin(str(command[0])):
+            caught.append(command[0])
+            raise OSError("a test started a real agent")
+        return real(command, *args, **more)
+
+    monkeypatch.setattr(program, "subprocess", types.SimpleNamespace(**{**vars(program.subprocess), "Popen": start}))
+    yield
+    assert not caught, f"this test started the real {caught}"
+
+
+@pytest.fixture(autouse=True)
+def no_real_agent(monkeypatch):
+    """A test that forgets its stand-in must fail, never start the user's own Claude or Gemini: that costs their plan."""
+    yield from guard_agents(monkeypatch)

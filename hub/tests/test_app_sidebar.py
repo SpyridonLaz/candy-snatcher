@@ -132,7 +132,8 @@ def both(qapp, window, mixed):  # noqa: F811
 def places(desktop):
     """Every entry of the list of sites, top to bottom: words and count."""
     sidebar = one(desktop, "Sidebar")
-    found = sorted([i for i in items(sidebar, "NavItem") if i.isVisible() and run(i, "typeof modelData") != "undefined"],
+    found = sorted([i for i in items(sidebar, "NavItem") if i.isVisible() and run(i, "typeof modelData") != "undefined"
+                    and run(i, "modelData.site") != "own lists"],  # "Your lists" is not a site
                    key=lambda item: item.mapToScene(QPointF(0, 0)).y())
     return [(run(i, "modelData.site"), i.property("text"), i.property("count")) for i in found]
 

@@ -632,7 +632,7 @@ def test_without_the_files_the_microphone_button_leads_to_the_setup(qapp, start,
     settings = one(desktop, "Preferences")
     pump(qapp, lambda: settings.isVisible())
     settle(qapp)
-    assert "Talk with Claude" in words(settings) and "Read the terms" in words(settings)
+    assert "Talk aloud in the chat" in words(settings) and "Read the terms" in words(settings)
     assert any(text.startswith("Install (") and "voice" not in text for text in words(settings))
     assert Microphone.made == [] and not on(desktop) and bars(desktop) == [] and warnings == []
 
@@ -740,3 +740,19 @@ def test_choosing_a_voice_in_the_settings_remembers_and_plays_it(qapp, start, mo
     run(third, "clicked()")
     pump(qapp, lambda: faked)
     assert desktop.hub.voice.voice() == "M1" and Microphone.made == [] and warnings == []
+
+
+def test_with_gemini_the_microphone_and_the_sign_carry_its_name(qapp, start, models, library, warnings):
+    library.set("chat_agent", "gemini")
+    library.set("gemini_chat", "1")
+    desktop = start()
+    pump(qapp, lambda: desktop.voice.property("files")["found"])
+    open_chat(qapp, desktop)
+    click(qapp, desktop, buttons(panel(desktop), "Talk with Gemini")[0])
+    pump(qapp, lambda: desktop.voice.property("state")["phase"] == "listening")
+    settle(qapp, 0.2)
+    send(qapp, desktop, desktop.hub.chat._start, "hello")
+    pump(qapp, lambda: "Gemini is thinking" in words(bars(desktop)[0]))
+    claude(qapp, desktop.hub.chat._start[-1], lambda engine: (engine.says("A very long answer."), engine.on_end("")))
+    pump(qapp, lambda: "Gemini is speaking" in words(bars(desktop)[0]))
+    assert warnings == []

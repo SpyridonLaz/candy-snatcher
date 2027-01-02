@@ -13,7 +13,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from candy_hub import config
-from candy_hub.agent import claude
+from candy_hub.agent import claude, program
 from candy_hub.agent.chat import Chat
 from candy_hub.web import create_app
 from agent_helpers import make_hub
@@ -235,7 +235,7 @@ def test_three_retries_are_not_mentioned(chat, standin):
 
 
 def test_a_program_that_ignores_the_offline_interrupt_is_ended(chat, standin, monkeypatch):
-    monkeypatch.setattr(claude, "PATIENCE", 0.3)
+    monkeypatch.setattr(program, "PATIENCE", 0.3)
     chat.send("offline deaf")
     wait(lambda: problems(chat))
     assert problems(chat) == [claude.OFFLINE]
@@ -285,7 +285,7 @@ def test_words_that_arrive_after_stop_are_not_shown(chat):
 
 
 def test_a_program_that_does_not_stop_is_ended_without_a_problem(chat, standin, monkeypatch):
-    monkeypatch.setattr(claude, "PATIENCE", 0.3)
+    monkeypatch.setattr(program, "PATIENCE", 0.3)
     chat.send("deaf")
     wait(lambda: chat.state()["writing"])
     chat.stop()
@@ -297,7 +297,7 @@ def test_a_program_that_does_not_stop_is_ended_without_a_problem(chat, standin, 
 
 
 def test_the_forced_stop_never_hits_a_later_answer(chat, standin, monkeypatch):
-    monkeypatch.setattr(claude, "PATIENCE", 0.5)
+    monkeypatch.setattr(program, "PATIENCE", 0.5)
     chat.send("slow")
     wait(lambda: chat.state()["writing"])
     chat.stop()

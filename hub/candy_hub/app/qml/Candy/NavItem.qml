@@ -11,9 +11,11 @@ T.AbstractButton {
     property bool folds: false       // it has something to fold away
     property bool folded: false
     property bool editable: false
+    property bool addable: false     // a plus on the right makes a new one
     property int inset: 0
     signal foldWanted(bool wanted)
     signal renameWanted()
+    signal addWanted()
     implicitHeight: Theme.control
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
@@ -64,6 +66,12 @@ T.AbstractButton {
             side: 28; glyph: "\ue70f"; text: "Rename"; keys: "F2"
             focusPolicy: Qt.NoFocus
             onClicked: place.renameWanted()
+        }
+        IconButton {
+            visible: place.addable
+            anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
+            side: 28; glyph: "\ue710"; text: "New list"
+            onClicked: place.addWanted()
         }
     }
     background: Rectangle {

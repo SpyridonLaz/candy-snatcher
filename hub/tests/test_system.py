@@ -3,6 +3,7 @@
 import socket
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -83,6 +84,7 @@ def test_second_start_only_asks_the_running_copy_to_show(busy_port, monkeypatch,
     calls = []
     monkeypatch.setattr(desktop, "ask_to_show", lambda: calls.append(True))
     monkeypatch.setattr(desktop, "Desktop", lambda hub: pytest.fail("a second start must not build a window"))
+    monkeypatch.setattr(program.faulthandler, "enable", lambda file: pytest.fail("a second start must not take the crash log"))
     monkeypatch.setattr(sys, "argv", ["candy-snatcher", *arguments])
     program.main()
     assert len(calls) == asked and not (tmp_path / "home").exists()
@@ -135,6 +137,7 @@ def program_run(monkeypatch):
     class Window:
         def __init__(self, hub):
             made["hub"] = hub
+            made["crashes_at_window"] = made.get("crashes")
             events.append("window built")
 
         def ring(self):
@@ -168,6 +171,8 @@ def program_run(monkeypatch):
     monkeypatch.setattr(program.logging, "basicConfig", lambda handlers, **kwargs: handlers[0].close())
     monkeypatch.setattr(program.logging, "shutdown", lambda: events.append("log closed"))
     monkeypatch.setattr(program.os, "_exit", exit_)
+    # Not the real one: it would take the crash reports of the test run away from pytest.
+    monkeypatch.setattr(program.faulthandler, "enable", lambda file: made.update(crashes=file))
     monkeypatch.setattr(sys, "argv", ["candy-snatcher"])
     return events, made
 
@@ -180,8 +185,16 @@ def ran(hidden):
 @pytest.mark.parametrize("arguments, hidden", [([], False), (["--background"], True)])
 def test_start_shows_the_window_unless_background(program_run, monkeypatch, arguments, hidden):
     monkeypatch.setattr(sys, "argv", ["candy-snatcher", *arguments])
+    crash_log = config.data_dir() / "crash.log"
+    crash_log.parent.mkdir(parents=True, exist_ok=True)
+    crash_log.write_text("an earlier crash\n", encoding="utf-8")
     program.main()
     assert program_run[0] == ran(hidden)
+    crashes = program_run[1]["crashes_at_window"]  # on before Qt starts, and still open at the end
+    assert Path(crashes.name) == crash_log and not crashes.closed
+    crashes.write("this one\n")
+    crashes.close()
+    assert crash_log.read_text(encoding="utf-8") == "an earlier crash\nthis one\n"
 
 
 @pytest.mark.parametrize("ended", [True, False])

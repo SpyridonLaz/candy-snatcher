@@ -7,9 +7,10 @@ Rectangle {
     property string place
     property string kind             // videos, pictures or both ("")
     property string site             // all videos of one site; "": not chosen
+    property int listId              // one of the user's lists; 0: not chosen
     property string folded: "[]"     // the sites whose videos and pictures are folded away, as JSON
     property bool talking: false     // the chat is open
-    signal chosen(string where, string which, string site)
+    signal chosen(string where, string which, string site, int list)
     signal chatWanted()
     readonly property var rows: {
         const all = []
@@ -19,6 +20,8 @@ Rectangle {
             if (one.videos) all.push({ group: false, site: one.site, kind: "videos", glyph: "\ue714", name: "Videos / Reels", count: one.videos })
             if (one.pictures) all.push({ group: false, site: one.site, kind: "pictures", glyph: "\ue91b", name: "Pictures", count: one.pictures })
         }
+        all.push({ group: true, own: true, site: "own lists", name: "Your lists", count: -1 })
+        if (!isFolded("own lists")) for (const one of lists.all) all.push({ group: false, list: one.id, glyph: "\ue8fd", name: one.name, count: one.count })
         return all
     }
     function isFolded(which) { return JSON.parse(folded || "[]").includes(which) }
@@ -43,8 +46,8 @@ Rectangle {
         NavItem {
             Layout.fillWidth: true
             glyph: "\ue80f"; text: "Everything"; count: sidebar.counts.done
-            checked: sidebar.place === "library" && sidebar.kind === "" && sidebar.site === ""
-            onClicked: sidebar.chosen("library", "", "")
+            checked: sidebar.place === "library" && sidebar.kind === "" && sidebar.site === "" && !sidebar.listId
+            onClicked: sidebar.chosen("library", "", "", 0)
         }
         ListView {
             id: list
@@ -67,32 +70,35 @@ Rectangle {
                 folds: group
                 folded: folds && sidebar.isFolded(modelData.site)
                 inset: group ? 0 : Theme.l
-                editable: group
+                editable: group && !modelData.own || Boolean(modelData.list)
+                addable: modelData.own ?? false
                 glyph: modelData.glyph ?? ""
                 text: modelData.name; count: modelData.count
-                checked: sidebar.place === "library" && sidebar.site === modelData.site && sidebar.kind === (modelData.kind ?? "")
-                onClicked: sidebar.chosen("library", modelData.kind ?? "", modelData.site)
+                checked: sidebar.place === "library" && !modelData.own && (modelData.list ? sidebar.listId === modelData.list : !sidebar.listId && sidebar.site === modelData.site && sidebar.kind === (modelData.kind ?? ""))
+                onClicked: modelData.own ? sidebar.fold(modelData.site, !folded) : sidebar.chosen("library", modelData.kind ?? "", modelData.site ?? "", modelData.list ?? 0)
+                onAddWanted: ask({ isNew: true }, { title: "New list", name: "", longest: lists.longest })
                 onFoldWanted: (wanted) => sidebar.fold(modelData.site, wanted)
-                onRenameWanted: {
-                    renaming.target = modelData
+                onRenameWanted: ask(modelData, modelData.list ? { name: modelData.name, longest: lists.longest, removable: true } : modelData)
+                function ask(target, about) {
+                    renaming.target = target
                     const spot = mapToItem(sidebar, 0, height)
                     renaming.x = Theme.m; renaming.y = spot.y
-                    renaming.ask(modelData)
+                    renaming.ask(about)
                 }
             }
         }
         NowSaving {
             Layout.fillWidth: true
             Layout.bottomMargin: Theme.s
-            onOpened: sidebar.chosen("downloads", "", "")
+            onOpened: sidebar.chosen("downloads", "", "", 0)
         }
         NavItem {
             visible: chat.state.offered
             Layout.fillWidth: true
-            glyph: "\ue8bd"; text: "Ask Claude"
+            glyph: "\ue8bd"; text: `Ask ${chat.state.name}`
             checked: sidebar.talking
             onClicked: sidebar.chatWanted()
-            Tip { visible: parent.hovered; text: "Ask Claude (Ctrl+J)" }
+            Tip { visible: parent.hovered; text: `Ask ${chat.state.name} (Ctrl+J)` }
         }
         NavItem {
             Layout.fillWidth: true
@@ -100,18 +106,23 @@ Rectangle {
             count: sidebar.counts.failed || sidebar.counts.queued + sidebar.counts.downloading
             alert: sidebar.counts.failed > 0
             checked: sidebar.place === "downloads"
-            onClicked: sidebar.chosen("downloads", "", "")
+            onClicked: sidebar.chosen("downloads", "", "", 0)
         }
         NavItem {
             Layout.fillWidth: true
             glyph: "\ue713"; text: "Settings"
             checked: sidebar.place === "settings"
-            onClicked: sidebar.chosen("settings", "", "")
+            onClicked: sidebar.chosen("settings", "", "", 0)
         }
     }
     RenameBox {
         id: renaming
         property var target: ({})
-        onNamed: (name) => hub.nameSite(target.site, name)
+        onNamed: (name) => {
+            if (target.isNew) { if (name.trim()) lists.make(name) }
+            else if (target.list) { if (name.trim() && name !== target.name) lists.rename(target.list, name) }
+            else hub.nameSite(target.site, name)
+        }
+        onRemoved: lists.remove(target.list)
     }
 }

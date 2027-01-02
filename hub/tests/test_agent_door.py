@@ -9,8 +9,10 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from candy_hub import config
+from candy_hub.agent import approval, gemini
 from candy_hub.web import create_app
-from agent_helpers import failed, make_hub
+from agent_helpers import NotingWindow, failed, make_hub
+from helpers import finish
 
 pytestmark = pytest.mark.usefixtures("free_space")
 BASE = "http://127.0.0.1:8765"
@@ -62,7 +64,8 @@ def ping(client, key, **more):
 def test_tools_are_listed_and_none_can_answer_a_request(client, key):
     names = {tool["name"] for tool in rpc(client, key, "tools/list")["tools"]}
     assert names == {"overview", "search_library", "item_details", "list_downloads", "show_in_window", "play_in_window",
-                     "pause_downloads", "add_links", "retry_downloads", "skip_items", "bring_back_items", "check_request"}
+                     "pause_downloads", "add_links", "retry_downloads", "skip_items", "bring_back_items", "check_request",
+                     "make_list", "rename_list", "add_to_list", "remove_from_list"}
 
 
 def test_a_skip_over_mcp_waits_for_allow_and_can_be_checked(client, key, hub, library):
@@ -175,3 +178,109 @@ def test_an_internal_value_error_does_not_reach_the_agent_or_the_log(client, key
     error, text = call(client, key, "overview")
     assert error and "TELLTALE" not in text and "line 1 column 1" not in text
     assert library.agent_log(10) == []
+
+
+# how long an answer can get, as the server sends it: every tool, with the most it takes
+MOST = gemini.ROOM + 1000  # Gemini is handed a longer answer as the path of a file
+LONG = 'Ω "Щ" \\ ' * 100
+HUGE = 'ж"' * 10_000
+LINK = "https://www.facebook.com/watch/?v=1&x=" + "ж" * 20_000
+
+
+def gemini_key(hub):
+    key, who = hub.access.lend("Gemini")
+    who["room"] = gemini.ROOM
+    return key
+
+
+@pytest.fixture
+def full(hub, library, archive, monkeypatch):
+    """Many saved items, sites, lists and failed downloads, all with the longest texts."""
+    monkeypatch.setattr(approval, "MOST_OPEN", 100)  # each tool is tried, and nobody answers the questions
+    hub.agents.window = NotingWindow()
+    video = archive / "v.mp4"
+    video.write_bytes(b"x")
+    long = [finish(library, str(10000 + n), title=f"{n} {LONG}", creator=LONG, path=video) for n in range(50)]
+    short = [finish(library, str(20000 + n), title="a", path=video) for n in range(50)]
+    for n in range(100):
+        library.add_item(f"site{n}" + 'я"' * 100, "1", f"https://example.com/{n}", "a", True)
+        library.finish(library.take_next()["id"], title="a", creator="", file_path=str(video), size=1, duration=1, sha256=f"site{n}")
+    lists = [library.make_list(f'{n:03} ' + 'Щ"' * 28, long[:1]) for n in range(199)]
+    failures = [failed(library, 30000 + n, title=LONG, reason=LONG) for n in range(60)]
+    library.add_item("facebook", "40000", LINK, LONG, True)
+    item = library.take_next()
+    library.finish(item["id"], title=LONG, creator=LONG, file_path=str(video), size=1, duration=1, sha256="linked")
+    hub.worker._hold_until, hub.worker._hold_reason = 2**40, LONG * 20
+    return {"long": long, "short": short, "lists": lists, "failed": failures, "linked": item["id"]}
+
+
+def calls(full):
+    """(tool, arguments, whether it works)"""
+    saved, bad = (full["long"] + full["short"] * 20)[:500], (full["failed"] * 20)[:500]
+    first, fresh = full["lists"][0], full["lists"][1]
+    return [
+        ("overview", {}, True), ("overview", {"lists_start": 10}, True), ("overview", {"lists_start": 10**30}, True),
+        ("search_library", {}, True), ("search_library", {"words": "Щ", "sort": "title"}, True),
+        ("search_library", {"words": HUGE, "site": HUGE}, True), ("search_library", {"in_list": first}, True),
+        ("item_details", {"id": full["long"][0], "with_link": True}, True), ("item_details", {"id": full["linked"], "with_link": True}, True),
+        *[("list_downloads", {"status": status}, True) for status in ("waiting", "failed", "not a video", "skipped")],
+        ("show_in_window", {"ids": saved, "heading": HUGE}, True), ("show_in_window", {"words": HUGE, "heading": HUGE}, False),
+        ("play_in_window", {"id": full["long"][0]}, True),
+        ("make_list", {"name": 'Ж"' * 30, "ids": full["long"][:5]}, True), ("make_list", {"name": 'Ю"' * 30, "ids": saved}, True),
+        ("make_list", {"name": HUGE, "ids": saved}, False),
+        ("rename_list", {"list": fresh, "name": 'Э"' * 30}, True), ("rename_list", {"list": fresh, "name": HUGE}, False),
+        ("add_to_list", {"list": fresh, "ids": saved}, True), ("remove_from_list", {"list": first, "ids": saved}, True),
+        ("pause_downloads", {"paused": True}, True),
+        ("add_links", {"links": ["https://www.facebook.com/reel/123456", *[f"{n}{LINK}" for n in range(19)]]}, True),
+        ("add_links", {"links": [f"https://www.facebook.com/watch/?v={n}&x=" + "a" * 1900 for n in range(20)]}, True),
+        ("add_links", {"links": [HUGE] * 20}, False),
+        ("retry_downloads", {"ids": bad}, True), ("skip_items", {"ids": bad}, True), ("bring_back_items", {"ids": bad}, False),
+        ("check_request", {"request": HUGE}, False),
+    ]
+
+
+def test_every_answer_gemini_gets_is_short_or_an_error(client, hub, full):
+    key, wrong, sizes = gemini_key(hub), [], []
+    for tool, arguments, works in calls(full):
+        error, text = call(client, key, tool, **arguments)
+        sizes.append((tool, error, len(text.encode())))
+        if error == works or (not error and len(text.encode()) >= MOST):
+            wrong.append((tool, error, len(text.encode()), text[:200]))
+    print(*sizes, sep="\n")
+    assert wrong == []
+    assert {tool for tool, _, _ in calls(full)} == {one["name"] for one in rpc(client, key, "tools/list")["tools"]}
+
+
+def test_an_agent_without_a_limit_gets_all_of_every_answer(client, key, full):
+    answers = {}
+    for tool, arguments, works in calls(full):
+        error, text = call(client, key, tool, **arguments)
+        assert error is not works, (tool, arguments, text[:300])
+        answers.setdefault(tool, []).append(text)
+    seen = json.loads(answers["overview"][0])
+    assert (len(seen["lists"]), len(seen["saved"])) == (199, 101)
+    assert "lists_next_start" not in seen and "sites_left_out" not in seen
+    assert len(json.loads(answers["search_library"][0])["items"]) == 50
+    assert len(answers["search_library"][0].encode()) > MOST
+    assert len(json.loads(answers["item_details"][0])["lists"]) == 199
+
+
+def test_the_overview_tells_gemini_how_many_sites_it_left_out(client, hub, full):
+    seen = json.loads(call(client, gemini_key(hub), "overview")[1])
+    assert 0 < len(seen["saved"]) < 101 and seen["sites_left_out"] == 101 - len(seen["saved"])
+
+
+def test_a_bad_link_is_told_back_cut_to_300_characters(client, hub):
+    given = "ж" * 20_000
+    error, text = call(client, gemini_key(hub), "add_links", links=["https://www.facebook.com/reel/123456", *[given] * 19])
+    assert not error and json.loads(text)["left_out"][0]["link"] == given[:300]
+
+
+@pytest.mark.parametrize("over, held", [(0, False), (1, True)])
+def test_an_answer_too_long_for_its_agent_is_held_back(client, key, hub, monkeypatch, over, held):
+    """The last guard, whatever the tool: the room for items and 1000 bytes beside them."""
+    filler = "x" * (MOST - len('{"x": ""}') + over)
+    monkeypatch.setattr(hub.agents, "overview", lambda who, start=0: {"x": filler})
+    error, text = call(client, gemini_key(hub), "overview")
+    assert error is held and ("It is done, but the answer is too long" in text) is held
+    assert call(client, key, "overview")[0] is False

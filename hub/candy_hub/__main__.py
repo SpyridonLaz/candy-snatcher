@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import logging
 import os
 import socket
@@ -14,6 +15,7 @@ import uvicorn
 
 from . import config
 from .access import Access
+from .agent import gemini
 from .link import Link
 from .library import Library
 from .service import Hub
@@ -68,6 +70,9 @@ def main() -> None:
     handler = RotatingFileHandler(folder / "hub.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     logging.basicConfig(handlers=[handler], level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+    crashes = (folder / "crash.log").open("a", encoding="utf-8")  # where a crash of Qt or another part happened; stays open
+    faulthandler.enable(crashes)
+    threading.Thread(target=gemini.clean, name="clean", daemon=True).start()
     library = Library(folder / "library.db")
     worker = Worker(library)
     access = Access(library)

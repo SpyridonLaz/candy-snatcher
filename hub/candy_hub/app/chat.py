@@ -130,10 +130,14 @@ class ChatList(QAbstractListModel):
     def fresh(self) -> None:
         self._do(self._chat.new)
 
-    @Slot()
-    def turnOn(self) -> None:
-        self._do(self._chat.turn_on)
+    @Slot(str)
+    def turnOn(self, key: str) -> None:
+        self._do(lambda: self._chat.turn_on(key))
 
-    @Slot()
-    def turnOff(self) -> None:
-        self._do(self._chat.turn_off)
+    @Slot(str)
+    def turnOff(self, key: str) -> None:
+        self._do(lambda: self._chat.turn_off(key))
+
+    @Slot(str)
+    def choose(self, key: str) -> None:
+        self._do(lambda: self._chat.choose(key))

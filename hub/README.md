@@ -17,7 +17,7 @@ Closing the window keeps it running; quit from the icon near the clock. Starting
 `--background` starts without showing the window. `--headless` (no window or icon) is for testing.
 
 ## Keys
-Ctrl+J: ask Claude. Ctrl+M: talk with Claude, and end the conversation.
+Ctrl+J: ask Claude or Gemini. Ctrl+M: talk with them, and end the conversation. F2 on a list or site in the sidebar: rename.
 Library: arrows and Enter, Ctrl+F search, Ctrl + mouse wheel picture size, Ctrl+1/2/3 library, downloads, settings.
 Player: Space play or pause, ←/→ 5 seconds, ↑/↓ or mouse wheel previous or next video, M mute, +/− volume, R repeat, I about, F full screen, Esc back.
 
