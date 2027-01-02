@@ -244,3 +244,9 @@ for (const length of [29, 40]) {
 test("a code of 28 characters is not private, so a post named by its beginning is another one", () => {
   assert.equal(postNamedShort(28), null);
 });
+
+test("a post that the page names only by the beginning of its long code is found", () => {
+  const wanted = LONG.slice(0, 40);
+  const { insta, document } = load(data({ items: [post({ code: LONG.slice(0, 11) })] }));
+  assert.equal(insta.postIn(document, wanted)?.status, "ok");
+});

@@ -77,6 +77,7 @@ _REASONS: list[tuple[str, type[DownloadProblem], str]] = [
     (r"\bdrm\b", GiveUp, "This video is copy-protected (DRM), so it is skipped."),
     (r"requested format", DownloadProblem, "{site} did not offer a usable video file."),
     (r"log.?in|logged.?in|cookies|registered users|private (video|post|group)|(is|are) private", NeedsLogin, NEEDS_LOGIN + ": probably private, for members or for adults."),
+    (r"isn.t available to everyone|certain audiences", NeedsLogin, NEEDS_LOGIN + ": {site} shows this only to some people who are signed in."),
     (r"\b404\b|not available|unavailable|removed|deleted|no longer", GiveUp, "The video is no longer available."),
     (r"ffmpeg\S* (is )?not (found|installed)", DownloadProblem, "ffmpeg is missing, so the video could not be put together."),
     (r"ffmpeg|postprocessing", DownloadProblem, "The video's parts could not be put together."),

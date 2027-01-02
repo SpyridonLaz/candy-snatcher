@@ -224,7 +224,7 @@ def test_pictures_are_saved_under_instagram_with_post_and_photo(library, archive
     pictures_worker(library, fetched).step()
     names = sorted(p.relative_to(archive).as_posix() for p in (archive / "Instagram").rglob("*.jpg"))
     assert [name.split("/")[1] for name in names] == ["ann.b", "ann.b"]
-    assert [name.split("[")[1] for name in names] == [f"ig-{CODE}-3000001].jpg", f"ig-{CODE}-3000002].jpg"]
+    assert [name.split("[")[1] for name in names] == [f"ig-{CODE[:11]}-3000001].jpg", f"ig-{CODE[:11]}-3000002].jpg"]
     assert [more for _, more in fetched] == [{"name": "Instagram"}] * 2
     assert item(library)["status"] == "done"
     assert library.picture_files()[item(library)["id"]] and library.waiting_posts() == 0
@@ -337,5 +337,41 @@ def test_pictures_of_a_long_post_stay_under_200_characters(library, deep_archive
         [{"id": photo, "url": "https://scontent.cdninstagram.com/a.jpg"}], "A very long name " * 10, "", True))
     pictures_worker(library, []).step()
     [path] = (deep_archive / "Instagram").rglob("*.jpg")
-    assert path.name.endswith(f"[{instagram.file_tag(LONG_CODE)}-{photo}].jpg")
+    assert path.name.endswith(f"[ig-{LONG_CODE[:11]}-{photo[-12:]}].jpg")
     assert len(str(path)) < 200
+
+
+@pytest.mark.parametrize("length", [11, 12, 16])
+def test_a_picture_is_named_after_the_first_11_characters_of_the_code(length):
+    assert photos.tag({"site": "instagram", "site_id": LONG_CODE[:length]}, "7") == f"ig-{LONG_CODE[:11]}-7"
+
+
+@pytest.mark.parametrize("photo, kept", [("123456789012", "123456789012"), ("1234567890123456789", "890123456789")])
+def test_a_picture_is_named_after_the_last_12_digits_of_its_id(photo, kept):
+    assert photos.tag({"site": "instagram", "site_id": LONG_CODE[:11]}, photo) == f"ig-{LONG_CODE[:11]}-{kept}"
+
+
+# a reel that only some signed-in people are shown
+AUDIENCE = ("ERROR: [Instagram] Cx: This content isn't available to everyone: It can't be seen by certain audiences.")
+
+
+def test_content_for_certain_audiences_needs_a_login():
+    problem = downloader.explain(AUDIENCE, "Instagram")
+    assert type(problem) is NeedsLogin
+    assert str(problem).startswith(downloader.NEEDS_LOGIN) and "Instagram" in str(problem)
+
+
+def test_a_reel_for_certain_audiences_asks_for_the_login_and_is_retried_with_it(library, archive):
+    add_reel(library)
+    download = FakeDownload(raises=downloader.explain(AUDIENCE, "Instagram"))
+    worker = make_worker(library, download)
+    asked = []
+    worker.ask_login = asked.append
+    worker.step()
+    assert asked == ["instagram.com"]
+    assert item(library)["error"].startswith(downloader.NEEDS_LOGIN)
+    download.raises = None
+    worker.use_login("instagram.com", [{"name": "sessionid", "value": "v", "domain": ".instagram.com"}])
+    assert worker.step()
+    assert [cookie["name"] for cookie in download.more[-1]["cookies"]] == ["sessionid"]
+    assert item(library)["status"] == "done"
