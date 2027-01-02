@@ -219,7 +219,7 @@ const READ = {
 };
 
 /** read(url) says what the page of a post holds. */
-async function gather(posts, read = () => READ) {
+async function gather(posts, read = () => READ, warns = () => false) {
   const bg = loadBackground({ hub: { "/ext/posts": [200, { posts }] } });
   const tab = { url: "", visited: [], pauses: [], inFront: false };
   bg.context.setTimeout = (resolve, ms) => { if (ms >= 4000) tab.pauses.push(ms); setImmediate(resolve); };
@@ -228,7 +228,7 @@ async function gather(posts, read = () => READ) {
     tab.inFront ||= Boolean(active);
   };
   bg.chrome.tabs.get = async (id) => ({ id, status: "complete", active: false });
-  bg.context.CandyParse = { readPost: async (wanted) => read(tab.url, wanted) };
+  bg.context.CandyParse = { readPost: async (wanted) => read(tab.url, wanted), page: { needsUser: () => warns(tab) } };
   bg.chrome.scripting.executeScript = async ({ files, func, args = [] }) =>
     (files ? (bg.calls.injected.push(plain(files)), []) : [{ result: await func(...args) }]);
   await bg.context.gatherPictures("instagram");
@@ -434,4 +434,36 @@ test("a finished Facebook import does not get the sentence about having saved mo
   await bg.context.importDone({ outcome: "done", found: 2 });
   await bg.settle();
   assert.equal(bg.reports().at(-1).text, "Import finished: 2 saved items read, 0 collections.");
+});
+
+test("a warning that comes during the pause stops the run before the next post is opened", async () => {
+  // Nothing is there while the first post is read; it has appeared once the pause is over.
+  const { bg, tab, sent } = await gather(POSTS, () => READ, (open) => open.pauses.length > 0);
+  assert.equal(tab.pauses.length, 1);
+  assert.deepEqual(tab.visited, [POSTS[0].url]);
+  assert.deepEqual(sent().map((body) => body.key), ["POST_1"]);
+  const last = bg.reports().at(-1);
+  assert.deepEqual([last.kind, last.site], ["problem", "instagram"]);
+  assert.match(last.text, /^Instagram showed a sign-in/);
+  assert.equal(bg.calls.notifications.length, 1);
+  assert.equal(bg.calls.notifications[0][0], "candy-blocked");
+  assert.deepEqual(bg.calls.removed, [1]);
+});
+
+test("Facebook posts are not looked at again after the pause", async () => {
+  const posts = [1, 2, 3].map((n) => ({ key: `link-${n}`, url: `https://www.facebook.com/groups/1/posts/${n}/` }));
+  const bg = loadBackground({ hub: { "/ext/posts": [200, { posts }] } });
+  let looks = 0;
+  bg.context.setTimeout = (resolve) => setImmediate(resolve);
+  bg.chrome.tabs.get = async (id) => ({ id, status: "complete", active: false });
+  bg.context.CandyPosts = { readPost: async () => ({ status: "ok", photos: [], author: null }) };
+  bg.context.CandyParse = { page: { needsUser: () => { looks += 1; return true; } } };
+  bg.chrome.scripting.executeScript = async ({ files, func, args = [] }) =>
+    (files ? (bg.calls.injected.push(plain(files)), []) : [{ result: await func(...args) }]);
+  await bg.context.gatherPictures();
+  await bg.settle();
+  assert.equal(bg.calls.requests.filter((r) => r.route === "/ext/pictures").length, 3);
+  assert.equal(looks, 0);
+  assert.ok(bg.calls.injected.every((files) => files[0] === "posts.js"));
+  assert.equal(bg.calls.notifications.length, 0);
 });

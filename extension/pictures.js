@@ -106,6 +106,8 @@ async function gatherPictures(site = "facebook") {
       if (stopGathering) break;
       if (done) await sleep(BETWEEN_POSTS[0] + Math.random() * (BETWEEN_POSTS[1] - BETWEEN_POSTS[0]));
       if (stopGathering) break;
+      // The post before is still open: a warning may have come while we waited.
+      if (done && site === "instagram" && await run(tabId, () => CandyParse.page.needsUser(), site)) return await needsUser(site);
       let found = await tryPost(tabId, post.url);
       if (site === "facebook" && (found.status === "unreadable" || found.stuck) && !(await chrome.tabs.get(tabId)).active) {
         await chrome.tabs.update(tabId, { active: true }); // Facebook may load less in a hidden tab
