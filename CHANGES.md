@@ -1,7 +1,5 @@
-- A new, darker look. It follows the light or dark setting of Windows.
-- Delete saved videos and pictures: right click, or the Delete key. It asks first and moves the files to the Recycle Bin. Candy Snatcher does not download them again unless you bring them back under Downloads, Skipped.
-- AI agents on this PC, such as Claude Code, can search and show your library and run downloads. Off until you connect one under Settings, AI agents. They see text only, and ask before they add links or skip something.
-- The browser extension no longer picks a short ad that plays before the real video.
-- Downloads refuse links that lead to this PC or your home network.
+- Your own lists: make them under Your lists in the sidebar, and add videos with right click, Add to a list. Deleting a list keeps what is in it. AI agents you connected can make and fill lists too.
+- Save what you saved on Instagram: reels, photos and posts with several items. It reads your Saved list only when you press the button, never by itself.
+- Fixed the likely cause of a rare crash after the app had been open for many hours. If it crashes again, `crash.log` in the app's data folder says where.
 
-The browser extension updates itself when the app starts; if your browser still shows the old one, press reload on its extensions page. To install the app yourself, take the file that ends in `-setup.exe`.
+The browser extension now also needs access to instagram.com. It updates itself when the app starts; if your browser still shows the old one, press reload on its extensions page. To install the app yourself, take the file that ends in `-setup.exe`.

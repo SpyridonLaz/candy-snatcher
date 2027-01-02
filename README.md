@@ -6,7 +6,7 @@ Snatch the videos you like and keep them on your own PC. A Windows app with a br
 - **Saves it with one click**, whether it is a file or a stream.
 - **Reads your whole Facebook Saved list**, and checks for new saves every 6 hours. It also saves the pictures of saved posts as JPG when you ask for it.
 - **Reads your Instagram Saved list** when you press a button, never by itself: reels, photos, and posts with several items.
-- **A library you want to look at:** videos and pictures per site, in the order you saved them, with search and silent previews, and a player with its controls over the video.
+- **A library you want to look at:** videos and pictures per site, in the order you saved them, and in lists of your own, with search and silent previews, and a player with its controls over the video.
 - **Local only.** No account, no cloud, no tracking, unless you connect an AI agent yourself (see Privacy). Videos are normal files in a folder you choose.
 
 ## Install
@@ -34,7 +34,7 @@ Save only what you are allowed to: the makers' rights and each site's terms stil
 ## Privacy
 The extension looks at a page only when you ask for its video; it notes the addresses of videos the page loads until the browser closes. It talks only to the app on the same PC (127.0.0.1), after pairing with a code. Cookies are read only for sites where you turned on your login, are kept in memory for at most a day, and are never written to disk or a log.
 
-An AI agent that you connect can read titles, creators, sites, dates and download problems, and a page's link when it asks for one. What it reads goes to the company behind that agent. It never gets videos, pictures, cookies, logins or folders from the app. The last 1000 things agents did are kept on your PC; the newest are shown in Settings.
+An AI agent that you connect can read titles, creators, sites, dates, download problems and the names of your lists, and a page's link when it asks for one. What it reads goes to the company behind that agent. It never gets videos, pictures, cookies, logins or folders from the app. The last 1000 things agents did are kept on your PC; the newest are shown in Settings.
 
 ## Build it yourself
 | Part | Folder |
