@@ -245,6 +245,13 @@ def test_a_refused_microphone_is_reported(machine):
     assert made.failed == [S.REFUSED] and machine.sources[0].stopped
 
 
+def test_the_handler_of_a_state_change_takes_no_value_from_qt(machine, opened):
+    """Qt's audio can't hand its value to another thread. Only real hardware shows that, so the shape is checked."""
+    known = opened.sound.metaObject()
+    taken = [known.method(i).parameterCount() for i in range(known.methodCount()) if bytes(known.method(i).name()) == b"_changed"]
+    assert taken == [0]
+
+
 def test_a_sample_plays_on_the_speakers_only_and_stops(machine):
     sample = S.Sample()
     sample.play(np.full(1600, 0.5, np.float32), 16000)
