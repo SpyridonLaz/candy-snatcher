@@ -8,6 +8,7 @@ Tile 1.0 Tile.qml
 Player 1.0 Player.qml
 Downloads 1.0 Downloads.qml
 CreatorName 1.0 CreatorName.qml
+DeleteBox 1.0 DeleteBox.qml
 DownloadRow 1.0 DownloadRow.qml
 Preferences 1.0 Preferences.qml
 NowSaving 1.0 NowSaving.qml

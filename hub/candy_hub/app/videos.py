@@ -39,6 +39,8 @@ class VideoList(QAbstractListModel):
         self._waiting: list[dict] | None = None  # a newer list, not shown yet
         self._question = 0  # so a slow answer can't replace a later one
         self._loaded = False
+        self._at_once = False  # the question now open replaces the list
+        self._leaving: set[int] = set()  # being deleted right now, so not shown
 
     # what QML asks a model
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -91,8 +93,24 @@ class VideoList(QAbstractListModel):
     def at(self, n: int) -> dict:
         return dict(self._rows[n]) if 0 <= n < len(self._rows) else {}
 
+    @Slot(int)
+    def leave(self, item_id: int) -> None:
+        """Hides one that is being deleted, so nothing opens it or deletes it twice."""
+        self._leaving.add(item_id)
+        self._drop_gone({row["itemId"] for row in self._rows} - {item_id})
+        if self._waiting is not None:
+            self._waiting = [row for row in self._waiting if row["itemId"] != item_id]
+            self.newerChanged.emit()
+
+    @Slot(int, bool)
+    def left(self, item_id: int, gone: bool) -> None:
+        """The deletion ended. When it did not work, the item comes back."""
+        self._leaving.discard(item_id)
+        self._ask(at_once=not gone)
+
     def _ask(self, at_once: bool) -> None:
         self._question += 1
+        self._at_once |= at_once  # also when this question overtakes one that wanted it
         question, wanted = self._question, dict(self._wanted)
 
         def work() -> list[dict]:
@@ -103,13 +121,26 @@ class VideoList(QAbstractListModel):
         def then(rows: list[dict]) -> None:
             if question != self._question:
                 return
-            if at_once or not self._loaded:
+            rows = [row for row in rows if row["itemId"] not in self._leaving]
+            if self._at_once or not self._loaded:
+                self._at_once = False
                 self._apply(rows)
             elif rows != self._rows:
+                self._drop_gone({row["itemId"] for row in rows})
                 self._waiting = rows
                 self.newerChanged.emit()
 
         self._background.run(work, then)
+
+    def _drop_gone(self, left: set[int]) -> None:
+        """A deleted one leaves at once, also from a list that is kept still."""
+        gone = [n for n, row in enumerate(self._rows) if row["itemId"] not in left]
+        for n in reversed(gone):
+            self.beginRemoveRows(QModelIndex(), n, n)
+            del self._rows[n]
+            self.endRemoveRows()
+        if gone:
+            self.countChanged.emit()
 
     def _only_added(self, rows: list[dict]) -> list[tuple[int, int]] | None:
         """Where new rows came in between, from the top down. None when anything else changed."""

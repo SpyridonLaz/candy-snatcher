@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import subprocess
@@ -127,7 +128,13 @@ class Pictures:
                 return  # the library may be closed by now
             try:
                 have = {entry.name for entry in os.scandir(self._folder)}
-                missing = [row["id"] for row in self._library.items("done") if f"{row['id']}.jpg" not in have]
+                saved = [row["id"] for row in self._library.items("done")]
+                known = set(saved)
+                for name in have:  # of deleted ones
+                    if name.removesuffix(".jpg").isdecimal() and int(name.removesuffix(".jpg")) not in known:
+                        with contextlib.suppress(OSError):  # in use: next time
+                            (self._folder / name).unlink(missing_ok=True)
+                missing = [item_id for item_id in saved if f"{item_id}.jpg" not in have]
                 for item_id in missing:
                     if self._stop.is_set():
                         return

@@ -43,7 +43,7 @@ Item {
     function turn(by) { picture = (picture + by + pictures.length) % pictures.length; wake() }
     function hide() {
         if (!visible) return
-        speeds.close(); menu.close()
+        speeds.close(); menu.close(); deleting.close()
         media.stop()
         media.source = ""            // lets go of the file
         visible = false
@@ -53,6 +53,15 @@ Item {
         const next = videos.at(place + by)
         if (place >= 0 && next.itemId !== undefined) show(next.itemId)
         else wake()
+    }
+    function remove(id) {
+        if (id === itemId) {         // goes on to another one, which lets go of the file
+            const next = videos.at(place + 1).itemId ?? videos.at(place - 1).itemId
+            if (place >= 0 && next !== undefined) show(next)
+            else hide()
+        }
+        videos.leave(id)
+        hub.deleteItem(id)
     }
     function toggle() {
         if (still) { turn(1); return }
@@ -75,6 +84,7 @@ Item {
             [Qt.Key_M]: () => { muted = !muted; wake() },
             [Qt.Key_F]: () => fullWanted(!full), [Qt.Key_F11]: () => fullWanted(!full),
             [Qt.Key_R]: () => { repeat = !repeat; wake() }, [Qt.Key_I]: () => { info = !info; wake() },
+            [Qt.Key_Delete]: () => deleting.ask(video),
             [Qt.Key_Escape]: () => full ? fullWanted(false) : hide(), [Qt.Key_Backspace]: () => hide()
         }[event.key]
         if (doThis) { doThis(); event.accepted = true }
@@ -341,10 +351,12 @@ Item {
                     Press { glyph: "\ue8b7"; text: "Show in folder"; onClicked: hub.showInFolder(player.itemId) }
                     Press { glyph: "\ue774"; text: "Open the original"; onClicked: hub.openLink(player.video.link) }
                     Press { glyph: "\ue8c8"; text: "Copy link"; onClicked: hub.copyLink(player.video.link) }
+                    Press { glyph: "\ue74d"; text: "Delete…"; onClicked: deleting.ask(player.video) }
                 }
             }
         }
         IconButton { anchors { right: parent.right; top: parent.top; margins: Theme.l } glyph: "\ue711"; text: "Close"; keys: "I"; onClicked: player.info = false }
     }
-    VideoMenu { id: menu; playable: false }
+    VideoMenu { id: menu; playable: false; onRemove: deleting.ask(video) }
+    DeleteBox { id: deleting; onAgreed: (itemId) => player.remove(itemId) }
 }

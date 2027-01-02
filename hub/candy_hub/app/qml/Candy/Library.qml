@@ -121,16 +121,19 @@ Item {
         delegate: Tile {
             width: grid.cellWidth; height: grid.cellHeight
             current: GridView.isCurrentItem && grid.activeFocus && grid.byKeys
-            still: library.quiet || grid.moving
+            still: library.quiet || grid.moving || deleting.visible   // a preview would hold on to the file
             onOpened: { grid.currentIndex = index; library.opened(itemId) }
             onMenuWanted: { menu.video = videos.at(index); menu.popup() }
         }
         property bool byKeys: false
+        onCountChanged: if (count > 0 && currentIndex >= count) currentIndex = count - 1   // the last one was deleted
         Keys.onPressed: (event) => {
             byKeys = true
             if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key) && currentIndex >= 0) {
-                library.opened(videos.at(currentIndex).itemId); event.accepted = true
-            } else if (event.key === Qt.Key_Home) { currentIndex = 0; positionViewAtBeginning(); event.accepted = true }
+                if (!event.isAutoRepeat && !justDeleted.running) library.opened(videos.at(currentIndex).itemId)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Delete && currentIndex >= 0) { deleting.ask(videos.at(currentIndex)); event.accepted = true }
+            else if (event.key === Qt.Key_Home) { currentIndex = 0; positionViewAtBeginning(); event.accepted = true }
             else if (event.key === Qt.Key_End) { currentIndex = count - 1; positionViewAtEnd(); event.accepted = true }
             else if (event.key === Qt.Key_PageDown) { currentIndex = Math.min(count - 1, currentIndex + across * 2); event.accepted = true }
             else if (event.key === Qt.Key_PageUp) { currentIndex = Math.max(0, currentIndex - across * 2); event.accepted = true }
@@ -141,7 +144,10 @@ Item {
         }
         PointHandler { onActiveChanged: grid.byKeys = false }
     }
-    VideoMenu { id: menu; onPlay: library.opened(video.itemId) }
+    VideoMenu { id: menu; onPlay: library.opened(video.itemId); onRemove: deleting.ask(video) }
+    DeleteBox { id: deleting; onAgreed: (itemId) => { justDeleted.restart(); videos.leave(itemId); hub.deleteItem(itemId) } }
+    Timer { id: justDeleted; interval: 500 }   // a second Enter is not meant for the next video
+    Connections { target: hub; function onDeleteEnded(itemId, gone) { videos.left(itemId, gone) } }
 
     Press {
         anchors { horizontalCenter: grid.horizontalCenter; top: grid.top; topMargin: Theme.s }

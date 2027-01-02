@@ -22,6 +22,7 @@ class Bridge(QObject):
     showRequested = Signal()  # may come from another thread
     viewWanted = Signal("QVariantMap")  # an agent shows something in the library
     playWanted = Signal(int)
+    deleteEnded = Signal(int, bool)  # whether the item is gone
     agentAsked = Signal()  # a new question from an agent; may come from another thread
     _fromAgent = Signal(object)
 
@@ -128,6 +129,22 @@ class Bridge(QObject):
                 subprocess.Popen(f'explorer /select,"{path}"')
 
         self._background.run(lambda: self._hub.details(item_id), then)
+
+    @Slot(int)
+    def deleteItem(self, item_id: int) -> None:
+        """videos.leave() has hidden it already; deleteEnded tells whether it stays away."""
+
+        def then(moved: bool) -> None:
+            self.deleteEnded.emit(item_id, True)
+            where = "Moved to the Recycle Bin." if moved else "The file was already gone, so it only left the library."
+            self.said.emit(f"{where} Downloads, Skipped can bring it back.", False)
+            self.look()
+
+        def failed(error: object) -> None:
+            self.deleteEnded.emit(item_id, False)
+            self.said.emit(self._reason(error), True)
+
+        self._background.run(lambda: self._hub.delete(item_id), then, failed)
 
     @Slot(str)
     def openLink(self, link: str) -> None:

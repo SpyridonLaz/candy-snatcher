@@ -10,6 +10,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -99,6 +100,20 @@ def check_archive(raw: str) -> Path:
     except OSError as error:
         raise ValueError(f"Can't write to that folder: {error.strerror or error}") from error
     return path
+
+
+def to_trash(path: Path, tries: int = 10) -> bool:
+    """Moves a file to the Recycle Bin, never past it. False when there is no such file. Raises ValueError with a plain reason."""
+    from PySide6.QtCore import QFile
+
+    for left in range(tries, 0, -1):
+        if not path.exists():
+            return False
+        if QFile.moveToTrash(str(path)):  # refuses where Windows would delete for good
+            return True
+        if left > 1:
+            time.sleep(0.2)  # the player may still be letting go of it
+    raise ValueError("The file could not be moved to the Recycle Bin. It may be open in another program, or its drive has no Recycle Bin.")
 
 
 # one download

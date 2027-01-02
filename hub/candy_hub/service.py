@@ -133,6 +133,34 @@ class Hub:
         if not self.library.skip(item_id):
             raise ValueError("That one is being downloaded right now, or is already gone from the list.")
 
+    def delete(self, item_id: int) -> bool:
+        """Moves a saved item's files to the Recycle Bin and takes it out of the library. Copies in a backup stay.
+        False when there was no file left to move."""
+        item = self.library.item(item_id)
+        if item is None or item["status"] != "done":
+            raise ValueError("That one is no longer in the library.")
+        paths = [Path(path) for path in self.library.files_of(item_id)]
+        archive = Path(self.library.get("archive_dir") or ".")
+
+        def check(path: Path) -> None:
+            """A missing file may only be out of reach: its drive is away, or the archive folder was moved."""
+            if path.exists():
+                return
+            kept_in = path.parents[min(2, len(path.parents) - 1)]  # <archive>/<site>/<creator>/<file>
+            if not kept_in.is_dir() or path.is_relative_to(archive) and not archive.is_dir():
+                raise ValueError("The folder this was saved in can't be found. Connect its drive, or put the folder back, then try again.")
+
+        for path in paths:  # all of them before the first one goes
+            check(path)
+        moved = False
+        for path in paths:  # files first: when one stays, the item stays too
+            if files.to_trash(path):
+                moved = True
+            else:
+                check(path)
+        self.library.delete(item_id)
+        return moved
+
     def bring_back(self, item_id: int) -> None:
         self.library.bring_back(item_id)
         self.worker.wake()

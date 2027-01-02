@@ -543,6 +543,22 @@ class Library:
     def skip_failed(self) -> int:
         return self._write("UPDATE items SET skipped=1 WHERE status='failed' AND NOT skipped").rowcount
 
+    def files_of(self, item_id: int) -> list[str]:
+        """The video, or every picture of a post."""
+        return [row["path"] for row in self._rows(
+            "SELECT path FROM pictures WHERE item_id=? UNION SELECT file_path FROM items WHERE id=? AND file_path IS NOT NULL", (item_id, item_id))]
+
+    def delete(self, item_id: int) -> bool:
+        """The files of a saved item are gone. Like a skipped one it stays known, so the next import does not bring it back."""
+        with self._lock, self._db:
+            gone = self._db.execute(
+                "UPDATE items SET status='failed', skipped=1, error='Deleted from the library', file_path=NULL, size=NULL, sha256=NULL, finished_at=? "
+                "WHERE id=? AND status='done'", (time.time(), item_id),
+            ).rowcount > 0
+            if gone:
+                self._db.execute("DELETE FROM pictures WHERE item_id=?", (item_id,))
+            return gone
+
     def bring_back(self, item_id: int) -> bool:
         """The opposite of skip: videos wait for their download again."""
         return self._write(
